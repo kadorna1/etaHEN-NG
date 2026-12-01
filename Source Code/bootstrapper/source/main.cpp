@@ -1287,7 +1287,11 @@ int main(void) {
       notify("Starting bundled kstuff-ng for firmware 0x%04X...", fw_code);
       append_startup_trace("KSTUFF_SPAWN_BEGIN", fw_code, 0, 0);
       char* kstuff_argv[] = {(char*)"kstuff", nullptr};
-      pid_t kstuff_pid = elfldr_spawn_cwd("/", STDOUT_FILENO, kstuff_argv,
+      // kstuff uses absolute paths for its status and trace files. It does not
+      // need a cwd override, so inherit the bootstrapper cwd rather than making
+      // the kstuff handoff depend on the failing injected chdir path.
+      append_startup_trace("KSTUFF_CWD_INHERITED", fw_code, 0, 0);
+      pid_t kstuff_pid = elfldr_spawn_cwd(nullptr, STDOUT_FILENO, kstuff_argv,
                                            kstuff_address, (size_t)kstuff_size);
       append_startup_trace("KSTUFF_SPAWN_RETURN", fw_code,
                            (long)kstuff_pid, (int)kstuff_pid);
