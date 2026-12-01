@@ -25,7 +25,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: kadorna1/kstuff-ng
-          ref: 3efbaecef980069c2be3a475899c99a690e5c9a7
+          ref: 21faefa5b98f0fb49b07d30042637784f5074bca
           path: kstuff-ng
           persist-credentials: false
           submodules: recursive
@@ -69,7 +69,9 @@ jobs:
 
       - name: Verify kstuff-ng source and modules
         run: |
-          test "$(git -C kstuff-ng rev-parse HEAD)" = "3efbaecef980069c2be3a475899c99a690e5c9a7"
+          test "$(git -C kstuff-ng rev-parse HEAD)" = "21faefa5b98f0fb49b07d30042637784f5074bca"
+          grep -q 'write_startup_status("READY"' kstuff-ng/src/main.c
+          grep -q 'FPKG_RESUME_GATE_ALREADY_RESIDENT' kstuff-ng/src/fpkg/fpkg_manager.c
           git -C kstuff-ng submodule status --recursive
           test -f kstuff-ng/module/BearSSL/src/ssl/ssl_engine.c
           test -f kstuff-ng/module/isa-l_crypto/include/isa-l_crypto/aes_xts.h
@@ -162,7 +164,7 @@ jobs:
           cat > dist/BUILD-INFO.txt <<EOF
           etaHEN-NG release candidate
           etaHEN source: $GITHUB_SHA
-          kstuff-ng source: 3efbaecef980069c2be3a475899c99a690e5c9a7 (1.01)
+          kstuff-ng source: 21faefa5b98f0fb49b07d30042637784f5074bca (1.01; etaHEN startup status handshake)
           PS5 Payload SDK: v0.43
           Primary payload: etaHEN.elf (unpacker entrypoint embedding the compressed bootstrapper)
           Internal component: etaHEN-NG-bootstrapper.elf.lzma
@@ -208,12 +210,12 @@ jobs:
       - name: Publish experimental release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v2.5B-NG1
+          TAG: v2.5B-NG2
         run: |
           cat > dist/RELEASE-NOTES.md <<'EOF'
-          ## etaHEN-NG 2.5B-NG1 (experimental)
+          ## etaHEN-NG 2.5B-NG2 (experimental)
 
-          - Bundles kstuff-ng 1.01 from the pinned kadorna1/kstuff-ng revision.
+          - Bundles kstuff-ng 1.01 from the pinned kadorna1/kstuff-ng revision.\n- Verifies the exact etaHEN firmware profile before kernel-facing startup work. On 3.00+, the bootstrapper loads only its embedded kstuff-ng, waits for a firmware-matched READY status after kstuff core initialization, and stops before launching etaHEN services on failure, timeout or an already-active kstuff conflict.\n- Optional FPKG/resume setup failures no longer prevent the independent kstuff core from initializing.
           - The bundled kstuff-ng kernel-offset dispatcher contains 72 firmware tables spanning 1.00 through 14.23. This does not imply full etaHEN userland or feature support on every firmware in that range.
           - The upstream kstuff-ng standard build keeps its optional 14.x FPKG profiles disabled; the standard FPKG policy stops at 13.60. This release does not enable the optional 14.x FPKG path.
           - etaHEN's libhijacker userland offsets cover the published 11.00, 11.20, 11.60, 12.00, 12.02, 12.20, 12.40, 12.60, 12.70, 13.00, 13.20, 13.40, 13.42 and 13.60 profiles.
@@ -223,6 +225,6 @@ jobs:
           EOF
           gh release create "$TAG" dist/etaHEN-NG.elf dist/etaHEN-NG-bootstrapper.elf.lzma dist/SHA256SUMS dist/BUILD-INFO.txt \
             --target "$GITHUB_SHA" \
-            --title "etaHEN-NG 2.5B-NG1" \
+            --title "etaHEN-NG 2.5B-NG2" \
             --notes-file dist/RELEASE-NOTES.md \
             --prerelease
