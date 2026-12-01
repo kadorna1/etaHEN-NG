@@ -33,6 +33,12 @@ set(D_SRC ${D_CWD}/src)
 
 file(GLOB SrcFiles ${D_SRC}/*.c ${D_SRC}../include/*.h)
 
+# The forked upstream ELF loader supplies the single shared ptrace layer used
+# by NineS injectors and the standalone ELF launcher. Keep the old local copy
+# out of this target to avoid duplicate pt_* symbols.
+list(REMOVE_ITEM SrcFiles "${D_SRC}/pt.c")
+list(APPEND SrcFiles "${PROJECT_ROOT}/third_party/elfldr/pt.c")
+
 add_library(${PROJECT_NAME} STATIC ${SrcFiles})
 set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME "${PROJECT_NAME}")
 
@@ -48,5 +54,5 @@ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -D_POSIX_SOURCE -D_POSIX_C_SOURCE=200112 -D_
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fno-builtin -nostdlib -Wall") #  -nostartfiles
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fPIC")
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -gfull -O3 -march=znver2 -Wall -Werror")
-target_include_directories(${PROJECT_NAME} PRIVATE "${D_CWD}/include")
+target_include_directories(${PROJECT_NAME} PRIVATE "${D_CWD}/include" "${PROJECT_ROOT}/third_party/elfldr")
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
