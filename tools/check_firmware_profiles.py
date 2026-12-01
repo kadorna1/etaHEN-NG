@@ -147,9 +147,9 @@ def main() -> None:
         elfldr_impl, "elfldr_spawn(", "elfldr_spawn"
     ):
         fail("elfldr_spawn no longer provides the child PID required by the handshake")
-    if bootstrap.find('if (!wait_for_embedded_kstuff(kstuff_pid, fw_code))') > bootstrap.find(
-        'klog_printf("Starting Utility etaHEN services')
-    ):
+    readiness_wait = bootstrap.find('if (!wait_for_embedded_kstuff(kstuff_pid, fw_code))')
+    utility_start = bootstrap.find('klog_printf("Starting Utility etaHEN services')
+    if readiness_wait < 0 or utility_start < 0 or readiness_wait > utility_start:
         fail("etaHEN services are launched before kstuff readiness is verified")
     core_init = kstuff_main.find("int rv = core_main(")
     ready_write = kstuff_main.find('write_startup_status("READY"')
