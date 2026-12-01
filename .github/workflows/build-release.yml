@@ -78,10 +78,14 @@ jobs:
           grep -q 'KSTUFF_SPAWN_BEGIN' "Source Code/bootstrapper/source/main.cpp"
           grep -q 'BOOTSTRAPPER_MAIN_ENTER' "Source Code/bootstrapper/source/main.cpp"
           grep -q 'ELFLDR_SPAWN_ENTER' "Source Code/bootstrapper/source/elfldr.c"
+          grep -q 'ELFLDR_DEBUG_MODE_READY' "Source Code/bootstrapper/source/elfldr.c"
           grep -q 'ELFLDR_SCEKERNELSPAWN_FAILED' "Source Code/bootstrapper/source/elfldr.c"
-          grep -q 'ELFLDR_PROCESS_NEEDED_RELOCATE_FAILED' "Source Code/bootstrapper/source/elfldr.c"
-          grep -q 'ELFLDR_ENTRY_ADDRESS_FAILED' "Source Code/bootstrapper/source/elfldr.c"
+          grep -q 'ELFLDR_LIBKERNEL_ENTRY_FAILED' "Source Code/bootstrapper/source/elfldr.c"
+          grep -q 'ELFLDR_EBOOT_ENTRY_FAILED' "Source Code/bootstrapper/source/elfldr.c"
+          grep -q 'ELFLDR_NEEDED_RELOCATE_BREAK_OK' "Source Code/bootstrapper/source/elfldr.c"
+          grep -q 'ELFLDR_MAIN_BREAK_OK' "Source Code/bootstrapper/source/elfldr.c"
           grep -q 'ELFLDR_EXEC_FAILED' "Source Code/bootstrapper/source/elfldr.c"
+          ! grep -q 'pt_syscall(pid, 599)' "Source Code/bootstrapper/source/elfldr.c"
           git -C kstuff-ng submodule status --recursive
           test -f kstuff-ng/module/BearSSL/src/ssl/ssl_engine.c
           test -f kstuff-ng/module/isa-l_crypto/include/isa-l_crypto/aes_xts.h
