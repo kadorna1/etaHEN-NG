@@ -43,6 +43,14 @@ These pager-table RVAs are taken from
 profile's supported set because the profile source has no matching Relapse
 entry; a pager-table mapping alone is not enough to claim end-to-end support.
 
+## Successful CI build
+
+The source revision `38456b8b6fa09a9ea5a8862485f8728f5352e279` completed
+the full PS5 Payload SDK v0.43 CI pipeline on 2026-12-01, including the
+bundled kstuff-ng build, embedded services, final `etaHEN.elf`, ELF
+validation, and artifact upload. This confirms reproducible compilation,
+not firmware runtime validation.
+
 ## Reproducing the build
 
 The GitHub Actions workflow pins:
