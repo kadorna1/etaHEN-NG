@@ -190,6 +190,12 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Check out release target
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
       - name: Download release artifacts
         uses: actions/download-artifact@v4
         with:
