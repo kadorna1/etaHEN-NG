@@ -71,7 +71,7 @@ int proc_rw_mem(void *p, off_t procAddr, size_t sz, void *kAddr, size_t *ioSz, i
     _uio.uio_resid = sz;
     _uio.uio_segflg = UIO_SYSSPACE;
     _uio.uio_rw = (write) ? UIO_WRITE : UIO_READ;
-    _uio.uio_td = curthread;
+    _uio.uio_td = static_cast<decltype(_uio.uio_td)>(curthread);
 
     // Read/Write memory (ignoring faults)
     // printf("debug_rwmem: try\n");
