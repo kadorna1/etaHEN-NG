@@ -77,15 +77,12 @@ jobs:
           grep -q 'KSTUFF_CORE_ENTER' kstuff-ng/src/main.c
           grep -q 'KSTUFF_SPAWN_BEGIN' "Source Code/bootstrapper/source/main.cpp"
           grep -q 'BOOTSTRAPPER_MAIN_ENTER' "Source Code/bootstrapper/source/main.cpp"
-          grep -q 'ELFLDR_SPAWN_ENTER' "Source Code/bootstrapper/source/elfldr.c"
-          grep -q 'ELFLDR_DEBUG_MODE_READY' "Source Code/bootstrapper/source/elfldr.c"
-          grep -q 'ELFLDR_SCEKERNELSPAWN_FAILED' "Source Code/bootstrapper/source/elfldr.c"
-          grep -q 'ELFLDR_LIBKERNEL_ENTRY_FAILED' "Source Code/bootstrapper/source/elfldr.c"
-          grep -q 'ELFLDR_EBOOT_ENTRY_FAILED' "Source Code/bootstrapper/source/elfldr.c"
-          grep -q 'ELFLDR_NEEDED_RELOCATE_BREAK_OK' "Source Code/bootstrapper/source/elfldr.c"
-          grep -q 'ELFLDR_MAIN_BREAK_OK' "Source Code/bootstrapper/source/elfldr.c"
-          grep -q 'ELFLDR_EXEC_FAILED' "Source Code/bootstrapper/source/elfldr.c"
-          ! grep -q 'pt_syscall(pid, 599)' "Source Code/bootstrapper/source/elfldr.c"
+          test -f "Source Code/third_party/elfldr/elfldr.c"
+          test -f "Source Code/third_party/elfldr/pt.c"
+          grep -q 'ELFLDR_NEEDED_RELOCATE_BREAK_OK' "Source Code/third_party/elfldr/elfldr.c"
+          grep -q 'ELFLDR_DEBUG_MODE_READY' "Source Code/third_party/elfldr/elfldr.c"
+          grep -q 'pt_breakat(pid, libkernel_entry + need_reloc_offset)' "Source Code/third_party/elfldr/elfldr.c"
+          ! grep -q 'pt_syscall(pid, 599)' "Source Code/third_party/elfldr/elfldr.c"
           git -C kstuff-ng submodule status --recursive
           test -f kstuff-ng/module/BearSSL/src/ssl/ssl_engine.c
           test -f kstuff-ng/module/isa-l_crypto/include/isa-l_crypto/aes_xts.h
@@ -116,25 +113,15 @@ jobs:
             c850f1df6f2787824d6ddeeed69ce4144e00569b32135973401c2985cfb0345b \
             "Source Code/daemon/assets/ps5-app-dumper.elf" | sha256sum --check
 
-      - name: Materialize checked-in ELF loader payload
+      - name: Build standalone ELF loader from the pinned fork
         run: |
-          python3 - <<'PY'
-          import pathlib
-          import re
-
-          header = pathlib.Path("Source Code/lib/elfldr.elf.h").read_text()
-          declaration = "static const unsigned char elfldr_elf[] = {"
-          if declaration not in header:
-              raise SystemExit("elfldr_elf byte array not found")
-          body = header.split(declaration, 1)[1].split("};", 1)[0]
-          payload = bytes(int(value, 16) for value in re.findall("0x([0-9a-fA-F]{2})", body))
-          if len(payload) != 97784 or payload[:4] != bytes([0x7f, 0x45, 0x4c, 0x46]) or payload[4] != 2 or payload[5] != 1 or payload[18:20] != bytes([0x3e, 0x00]):
-              raise SystemExit(f"unexpected embedded elfldr image: {len(payload)} bytes or invalid ELF header")
-          output = pathlib.Path("Source Code/util/assets/elfldr.elf")
-          output.parent.mkdir(parents=True, exist_ok=True)
-          output.write_bytes(payload)
-          print(f"Materialized {output}: {len(payload)} bytes")
-          PY
+          test "$(git -C "Source Code/third_party/elfldr" rev-parse HEAD)" = "45687a100fdd68a565cae8427d25703fa8d4a193"
+          make -C "Source Code/third_party/elfldr" -j"$(nproc)" PS5_PAYLOAD_SDK="$PS5_PAYLOAD_SDK"
+          test -s "Source Code/third_party/elfldr/elfldr-ps5.elf"
+          mkdir -p "Source Code/util/assets"
+          cp "Source Code/third_party/elfldr/elfldr-ps5.elf" "Source Code/util/assets/elfldr.elf"
+          readelf -h "Source Code/util/assets/elfldr.elf" | grep -q 'ELF64'
+          readelf -h "Source Code/util/assets/elfldr.elf" | grep -q 'Advanced Micro Devices X86-64'
 
       - name: Build legacy Byepervisor HEN helper
         run: |
