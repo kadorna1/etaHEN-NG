@@ -1,0 +1,180 @@
+name: etaHEN-NG build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out etaHEN-NG
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Check out pinned kstuff-ng
+        uses: actions/checkout@v4
+        with:
+          repository: kadorna1/kstuff-ng
+          ref: 3efbaecef980069c2be3a475899c99a690e5c9a7
+          path: kstuff-ng
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Install host build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential binutils clang-18 lld-18 llvm-18 nasm yasm \
+            cmake ninja-build python3 xz-utils unzip curl
+
+      - name: Install pinned PS5 Payload SDK v0.43
+        env:
+          SDK_URL: https://github.com/ps5-payload-dev/sdk/releases/download/v0.43/ps5-payload-sdk.zip
+          SDK_SHA256: a9cc9929f21b2b2c5d5b309f3bab4997067c45281c0622cf4838b1aecba66fcb
+        run: |
+          curl --fail --location --retry 3 "$SDK_URL" -o "$RUNNER_TEMP/ps5-payload-sdk.zip"
+          printf '%s  %s\n' "$SDK_SHA256" "$RUNNER_TEMP/ps5-payload-sdk.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/ps5-payload-sdk.zip" -d "$RUNNER_TEMP"
+          export PS5_PAYLOAD_SDK="$RUNNER_TEMP/ps5-payload-sdk"
+          test -f "$PS5_PAYLOAD_SDK/toolchain/prospero.mk"
+          test -x "$PS5_PAYLOAD_SDK/bin/prospero-clang"
+          echo "PS5_PAYLOAD_SDK=$PS5_PAYLOAD_SDK" >> "$GITHUB_ENV"
+
+      - name: Build SQLite for kstuff-ng
+        env:
+          SQLITE_URL: https://www.sqlite.org/2024/sqlite-amalgamation-3460100.zip
+          SQLITE_SHA256: 77823cb110929c2bcb0f5d48e4833b5c59a8a6e40cdea3936b99e199dbbe5784
+        run: |
+          curl --fail --location --retry 3 "$SQLITE_URL" -o "$RUNNER_TEMP/sqlite.zip"
+          printf '%s  %s\n' "$SQLITE_SHA256" "$RUNNER_TEMP/sqlite.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/sqlite.zip" -d "$RUNNER_TEMP"
+          sqlite_src="$RUNNER_TEMP/sqlite-amalgamation-3460100"
+          "$PS5_PAYLOAD_SDK/bin/prospero-clang" -O2 -fPIC \
+            -DSQLITE_THREADSAFE=1 -DSQLITE_OMIT_LOAD_EXTENSION \
+            -c "$sqlite_src/sqlite3.c" -o "$RUNNER_TEMP/sqlite3.o"
+          mkdir -p "$PS5_PAYLOAD_SDK/target/user/homebrew/lib"
+          "$PS5_PAYLOAD_SDK/bin/prospero-ar" rcs \
+            "$PS5_PAYLOAD_SDK/target/user/homebrew/lib/libsqlite3.a" "$RUNNER_TEMP/sqlite3.o"
+          cp "$sqlite_src/sqlite3.h" "$PS5_PAYLOAD_SDK/target/include/sqlite3.h"
+
+      - name: Verify kstuff-ng source and modules
+        run: |
+          test "$(git -C kstuff-ng rev-parse HEAD)" = "3efbaecef980069c2be3a475899c99a690e5c9a7"
+          git -C kstuff-ng submodule status --recursive
+          test -f kstuff-ng/module/BearSSL/src/ssl/ssl_engine.c
+          test -f kstuff-ng/module/isa-l_crypto/include/isa-l_crypto/aes_xts.h
+
+      - name: Build bundled kstuff-ng
+        run: |
+          make -C kstuff-ng -j"$(nproc)" PS5_PAYLOAD_SDK="$PS5_PAYLOAD_SDK"
+          test -s kstuff-ng/kstuff.elf
+          readelf -h kstuff-ng/kstuff.elf | grep -q 'ELF64'
+          mkdir -p "Source Code/bootstrapper/assets"
+          cp kstuff-ng/kstuff.elf "Source Code/bootstrapper/assets/kstuff.elf"
+
+      - name: Download pinned etaHEN embedded payloads
+        run: |
+          curl --fail --location --retry 3 \
+            https://github.com/Pharaoh2k/ps5debug-NG/releases/download/1.3.3/ps5debug-NG_v1.3.3.elf \
+            -o "Source Code/daemon/assets/ps5debug.elf"
+          printf '%s  %s\n' \
+            f1e78d611ac432a495815a7ef7cd88f5dd9bcb60e229974acbf1d6eb4531fb4c \
+            "Source Code/daemon/assets/ps5debug.elf" | sha256sum --check
+          curl --fail --location --retry 3 \
+            https://github.com/EchoStretch/ps5-app-dumper/releases/download/v2.10/ps5-app-dumper_v2.10.elf \
+            -o "Source Code/daemon/assets/ps5-app-dumper.elf"
+          printf '%s  %s\n' \
+            c850f1df6f2787824d6ddeeed69ce4144e00569b32135973401c2985cfb0345b \
+            "Source Code/daemon/assets/ps5-app-dumper.elf" | sha256sum --check
+
+      - name: Configure etaHEN-NG for PS5
+        run: |
+          cmake -S "Source Code" -B "Source Code/build/ci" -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$PS5_PAYLOAD_SDK/toolchain/prospero.cmake" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OBJCOPY="$PS5_PAYLOAD_SDK/bin/prospero-objcopy" \
+            -DV_FW=0x13600000
+
+      - name: Build embedded FPS payload
+        run: cmake --build "Source Code/build/ci" --target fps_elf --parallel "$(nproc)"
+
+      - name: Build etaHEN bootstrapper and embedded services
+        run: cmake --build "Source Code/build/ci" --target bootstrapper --parallel "$(nproc)"
+
+      - name: Validate and package ELF outputs
+        run: |
+          test -s "Source Code/bin/test.elf"
+          test -s "Source Code/bin/bootstrapper.elf.lzma"
+          mkdir -p dist
+          cp "Source Code/bin/test.elf" dist/etaHEN-NG.elf
+          "$PS5_PAYLOAD_SDK/bin/prospero-strip" --strip-unneeded dist/etaHEN-NG.elf
+          cp "Source Code/bin/bootstrapper.elf.lzma" dist/etaHEN-NG.elf.lzma
+          readelf -h dist/etaHEN-NG.elf | grep -q 'ELF64'
+          readelf -h dist/etaHEN-NG.elf | grep -q 'Advanced Micro Devices X86-64'
+          sha256sum dist/etaHEN-NG.elf dist/etaHEN-NG.elf.lzma > dist/SHA256SUMS
+          cat > dist/BUILD-INFO.txt <<EOF
+          etaHEN-NG release candidate
+          etaHEN source: $GITHUB_SHA
+          kstuff-ng source: 3efbaecef980069c2be3a475899c99a690e5c9a7 (1.01)
+          PS5 Payload SDK: v0.43
+          Build target: PS5 13.60 SDK headers; runtime offsets are firmware-selected
+          Hardware validation: not performed by CI
+          EOF
+
+      - name: Save release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: etaHEN-NG-release
+          path: |
+            dist/etaHEN-NG.elf
+            dist/etaHEN-NG.elf.lzma
+            dist/SHA256SUMS
+            dist/BUILD-INFO.txt
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: etaHEN-NG-release
+          path: dist
+
+      - name: Verify release artifacts
+        run: cd dist && sha256sum --check SHA256SUMS
+
+      - name: Publish experimental release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v2.5B-NG1
+        run: |
+          cat > dist/RELEASE-NOTES.md <<'EOF'
+          ## etaHEN-NG 2.5B-NG1 (experimental)
+
+          - Bundles kstuff-ng 1.01 from the pinned kadorna1/kstuff-ng revision.
+          - The bundled kstuff-ng offset dispatcher contains the firmware tables present in that source revision: 1.00 through 14.23 (72 explicit firmware revisions).
+          - etaHEN's separate libhijacker userland offsets are extended with the published 11.00, 11.20, 11.60, 12.00, 12.02, 12.20, 12.40, 12.60, 12.70, 13.00, 13.20, 13.40, 13.42 and 13.60 profiles.
+          - 11.40 is not included in etaHEN's userland profile table because no source-backed profile was available. The kstuff table alone does not establish complete etaHEN support on 11.40 or 14.xx.
+          - This release has not been validated on console hardware. Treat it as experimental and do not load it alongside another active kstuff payload.
+          EOF
+          gh release create "$TAG" dist/etaHEN-NG.elf dist/etaHEN-NG.elf.lzma dist/SHA256SUMS dist/BUILD-INFO.txt \
+            --target "$GITHUB_SHA" \
+            --title "etaHEN-NG 2.5B-NG1" \
+            --notes-file dist/RELEASE-NOTES.md \
+            --prerelease
