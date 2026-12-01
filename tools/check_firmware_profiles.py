@@ -52,7 +52,7 @@ def main() -> None:
     kstuff_offsets = read(kstuff_root / "src/core/offsets.c")
     kstuff_main = read(kstuff_root / "src/main.c")
     elfldr_header = read(eta_root / "bootstrapper/include/elfldr.h")
-    elfldr_impl = read(eta_root / "libelfldr/src/elfldr.c")
+    elfldr_impl = read(eta_root / "third_party/elfldr/elfldr.c")
     kstuff_table = kstuff_root / "src/core/offsets/13_60.h"
 
     constants = {
@@ -143,10 +143,24 @@ def main() -> None:
         fail("etaHEN does not fail closed when stale status cannot be removed")
     if 'mkdir("/data/etaHEN", 0777);' not in bootstrap:
         fail("bootstrapper does not create the status-file parent directory")
-    if "pid_t elfldr_spawn(" not in elfldr_header or "return pid;" not in braced_body(
-        elfldr_impl, "elfldr_spawn(", "elfldr_spawn"
-    ):
-        fail("elfldr_spawn no longer provides the child PID required by the handshake")
+    if "pid_t elfldr_spawn(" not in elfldr_header:
+        fail("forked ELF loader compatibility spawn API is missing")
+    spawn_body = braced_body(
+        elfldr_impl, "elfldr_spawn_cwd(", "elfldr_spawn_cwd"
+    )
+    compat_spawn_body = braced_body(
+        elfldr_impl, "elfldr_spawn(", "elfldr_spawn compatibility wrapper"
+    )
+    if "return pid;" not in spawn_body:
+        fail("forked ELF loader does not return the launched child PID")
+    if "return elfldr_spawn_cwd(" not in compat_spawn_body:
+        fail("forked ELF loader compatibility API does not use the new launcher")
+    if "pt_breakat(pid, libkernel_entry + need_reloc_offset)" not in elfldr_impl:
+        fail("ELF loader does not defer dependency relocation to libkernel")
+    if "int\\nelfldr_enable_debug_mode(void)" not in elfldr_impl:
+        fail("ELF loader does not expose shared debug-mode initialization")
+    if "pt_syscall(pid, 599)" in elfldr_impl:
+        fail("legacy manual process relocation syscall is still present")
     readiness_wait = bootstrap.find('if (!wait_for_embedded_kstuff(kstuff_pid, fw_code))')
     utility_start = bootstrap.find('klog_printf("Starting Utility etaHEN services')
     if readiness_wait < 0 or utility_start < 0 or readiness_wait > utility_start:
