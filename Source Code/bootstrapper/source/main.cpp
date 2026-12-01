@@ -420,59 +420,56 @@ static void cleanup(void);
   }
 
 
-  uint8_t* get_kstuff_address(bool& require_cleanup) {
-      const char* path = "/data/etaHEN/kstuff.elf";
-      long offset = 0;
-      off_t size;
-      uint8_t* address;
-      int fd;
+  #define ETAHEN_KSTUFF_STATUS_PATH "/data/etaHEN/kstuff.status"
 
-      if (!if_exists(path)) {
-          goto embedded_kstuff;
-      }
+static uint8_t* get_embedded_kstuff_address() {
+    if (kstuff_size < 4 || !is_elf_header(kstuff_start)) {
+        return nullptr;
+    }
+    return kstuff_start;
+}
 
-      fd = open(path, O_RDONLY);
-      if (fd <= 0) {
-          goto embedded_kstuff;
-      }
+static bool wait_for_embedded_kstuff(pid_t kstuff_pid, uint32_t expected_fw_code) {
+    constexpr int max_attempts = 300; // 30 seconds, polled every 100 ms
+    for (int attempt = 0; attempt < max_attempts; ++attempt) {
+        char status[128] = {};
+        int fd = open(ETAHEN_KSTUFF_STATUS_PATH, O_RDONLY);
+        if (fd >= 0) {
+            ssize_t count = read(fd, status, sizeof(status) - 1);
+            close(fd);
+            if (count > 0) {
+                status[count] = '\\0';
+                // Ignore a transient partial write; the next poll will read
+                // the complete status record.
+                if (status[count - 1] == '\\n') {
+                    if (strncmp(status, "READY ", 6) == 0) {
+                        unsigned int loaded_fw_code = 0;
+                        if (sscanf(status + 6, "%x", &loaded_fw_code) != 1 ||
+                            loaded_fw_code != expected_fw_code) {
+                            notify("Bundled kstuff-ng firmware mismatch. etaHEN: 0x%04X, kstuff: %s",
+                                   expected_fw_code, status + 6);
+                            return false;
+                        }
+                        return true;
+                    }
+                    if (strncmp(status, "ERROR_", 6) == 0) {
+                        notify("Bundled kstuff-ng initialization failed: %s", status);
+                        return false;
+                    }
+                }
+            }
+        }
 
-      size = lseek(fd, 0, SEEK_END);
-      address = (uint8_t*)malloc(size);
+        if (kill(kstuff_pid, 0) < 0 && errno == ESRCH) {
+            notify("Bundled kstuff-ng exited before reporting ready.");
+            return false;
+        }
+        usleep(100000);
+    }
 
-      if (!address) {
-          goto close_fd;
-      }
-
-      lseek(fd, 0, SEEK_SET);
-
-      while (offset != size) {
-          int n = read(fd, address + offset, size - offset);
-
-          if (n <= 0)
-          {
-              goto free_mem;
-          }
-
-          offset += n;
-      }
-
-      if (!is_elf_header(address)) {
-          notify( "Kstuff '%s' doesn't have ELF header.", path);
-          goto free_mem;
-      }
-
-      require_cleanup = true;
-      notify("Loading kstuff from: %s", path);
-      return address;
-
-  free_mem:
-      free(address);
-  close_fd:
-      close(fd);
-  embedded_kstuff:
-      require_cleanup = false;
-      return kstuff_start;
-  }
+    notify("Timed out waiting for bundled kstuff-ng initialization.");
+    return false;
+}
  
  bool if_exists(const char *path) {
    struct stat buffer;
@@ -1021,6 +1018,32 @@ bool sceKernelIsTestKit() {
 
 bool isPastBetaDate(int year, int month, int day);
 
+static bool is_supported_etaHEN_firmware(uint32_t fw_code) {
+    // Keep this list aligned with libhijacker/source/offsets.cpp. Exact-match
+    // gating prevents a neighbouring firmware from inheriting another build's
+    // kernel addresses.
+    switch (fw_code) {
+        case 0x0100: case 0x0101: case 0x0102: case 0x0105:
+        case 0x0110: case 0x0111: case 0x0112: case 0x0113: case 0x0114:
+        case 0x0200: case 0x0220: case 0x0225: case 0x0226:
+        case 0x0230: case 0x0250: case 0x0270:
+        case 0x0300: case 0x0310: case 0x0320: case 0x0321:
+        case 0x0400: case 0x0402: case 0x0403: case 0x0450: case 0x0451:
+        case 0x0500: case 0x0502: case 0x0510: case 0x0550:
+        case 0x0600: case 0x0602: case 0x0650:
+        case 0x0700: case 0x0701: case 0x0720: case 0x0740: case 0x0760: case 0x0761:
+        case 0x0800: case 0x0820: case 0x0840: case 0x0860:
+        case 0x0900: case 0x0905: case 0x0920: case 0x0940: case 0x0960:
+        case 0x1000: case 0x1001: case 0x1020: case 0x1040: case 0x1060:
+        case 0x1100: case 0x1120: case 0x1160:
+        case 0x1200: case 0x1202: case 0x1220: case 0x1240: case 0x1260: case 0x1270:
+        case 0x1300: case 0x1320: case 0x1340: case 0x1342: case 0x1360:
+            return true;
+        default:
+            return false;
+    }
+}
+
 int main(void) {
   // ptrace(PT_ATTACH, pid, 0, 0);
   /// clearFramePointer();
@@ -1031,6 +1054,23 @@ int main(void) {
 #endif
 
   signal(SIGCHLD, SIG_IGN);
+
+  OrbisKernelSwVersion sys_ver = {};
+  int version_result = sceKernelGetProsperoSystemSwVersion(&sys_ver);
+  if (version_result < 0 || sys_ver.version == 0) {
+      notify("Unable to detect PS5 firmware; refusing to start etaHEN.");
+      klog_puts("Firmware detection failed; startup stopped before kernel-facing work.");
+      return -1;
+  }
+
+  const uint32_t fw_code = sys_ver.version >> 16;
+  if (!is_supported_etaHEN_firmware(fw_code)) {
+      notify("Unsupported PS5 firmware profile: 0x%04X. etaHEN startup stopped.", fw_code);
+      klog_printf("Unsupported firmware profile 0x%04X; no etaHEN offsets will be used.\\n", fw_code);
+      return -1;
+  }
+  klog_printf("Verified PS5 firmware %s (profile 0x%04X).\\n",
+              sys_ver.version_str, fw_code);
 
   klog_puts("Jailbreaking the boostrapper ...");
   // launch socksrv.elf in a new processes
@@ -1105,9 +1145,6 @@ int main(void) {
   #endif
 
 
-  OrbisKernelSwVersion sys_ver;
-  sceKernelGetProsperoSystemSwVersion(&sys_ver);
-
   if (sys_ver.version < 0x3000000 && !sceKernelIsGenuineDevKit()) {
     klog_printf("FW %s version has Byepervisor available, sstarting....\n", sys_ver.version_str);
     if (!Byepervisor()) {
@@ -1160,43 +1197,38 @@ int main(void) {
   klog_puts("   Success!");
 
 #if 1
-  char buz[100] = { 0 };
-  // Load kstuff if needed
-  bool dont_load_kstuff = (if_exists("/mnt/usb0/no_kstuff") || if_exists("/data/etaHEN/no_kstuff"));
-  if (dont_load_kstuff) {
-      notify("kstuff loading disabled via file, non-payload homebrew and PS4 FPKGs will be disabled");
-      klog_puts("kstuff loading disabled in config.ini or no_kstuff file found");
-  }
-  if (!dont_load_kstuff && sys_ver.version >= 0x3000000) {
-      //notify("Loading kstuff ...");
-
-      bool cleanup_kstuff = false;
-      uint8_t* kstuff_address = get_kstuff_address(cleanup_kstuff);
-
-      if (elfldr_spawn("/", STDOUT_FILENO, kstuff_address, "kstuff")) {
-          int wait = 0;
-          bool kstuff_not_loaded = false;
-          sleep(1);
-          while ((kstuff_not_loaded = sceKernelMprotect(&buz[0], 100, 0x7) < 0)) {
-              if (wait++ > 10) {
-                  notify("Failed to load kstuff, kstuff will be unavailable");
-                  break;
-              }
-              sleep(1);
-          }
-
-          if (!kstuff_not_loaded)
-              klog_puts("kstuff loaded");
-
-          if (cleanup_kstuff) {
-              free(kstuff_address);
-          }
+  // On 3.00+, etaHEN requires the bundled kstuff-ng. Ignore legacy
+  // no_kstuff markers and external /data/etaHEN/kstuff.elf overrides: they
+  // can silently select a different build or leave required kernel hooks out.
+  if (fw_code >= 0x0300) {
+      if (if_exists("/mnt/usb0/no_kstuff") || if_exists("/data/etaHEN/no_kstuff")) {
+          klog_puts("Ignoring legacy no_kstuff marker; this release requires bundled kstuff-ng.");
       }
-      else {
-          notify("Failed to load kstuff, kstuff will be unavailable");
+
+      unlink(ETAHEN_KSTUFF_STATUS_PATH);
+      uint8_t* kstuff_address = get_embedded_kstuff_address();
+      if (!kstuff_address) {
+          notify("The embedded kstuff-ng ELF is missing or invalid.");
+          klog_puts("Embedded kstuff-ng failed ELF validation; startup stopped.");
+          return -1;
       }
+
+      notify("Starting bundled kstuff-ng for firmware 0x%04X...", fw_code);
+      pid_t kstuff_pid = elfldr_spawn("/", STDOUT_FILENO, kstuff_address, "kstuff");
+      if (kstuff_pid <= 0) {
+          notify("Unable to spawn bundled kstuff-ng (result %d).", (int)kstuff_pid);
+          klog_printf("elfldr_spawn(kstuff-ng) failed: %d\\n", (int)kstuff_pid);
+          return -1;
+      }
+
+      if (!wait_for_embedded_kstuff(kstuff_pid, fw_code)) {
+          klog_puts("kstuff-ng did not reach READY; etaHEN services will not be started.");
+          return -1;
+      }
+
+      klog_printf("kstuff-ng READY for firmware 0x%04X; proceeding with etaHEN services.\\n",
+                  fw_code);
   }
-  sleep(1);
 #endif
 
   klog_printf("Starting Utility etaHEN services ...");
