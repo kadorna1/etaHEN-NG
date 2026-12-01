@@ -68,7 +68,9 @@ add_custom_target(run_encryptxml
 
 target_sources(${PROJECT_NAME} PRIVATE ${SrcFiles})
 add_dependencies(${PROJECT_NAME} run_encryptxml)
-target_include_directories(${PROJECT_NAME} PRIVATE "${D_CWD}/include")
+# embedded_resources.s uses .incbin with paths relative to the shellui
+# source directory; pass that directory to the assembler's include search.
+target_include_directories(${PROJECT_NAME} PRIVATE "${D_CWD}/include" "${D_CWD}")
 target_link_directories	(${PROJECT_NAME} PUBLIC "${PROJECT_ROOT}/lib")
 target_link_libraries	(${PROJECT_NAME} PUBLIC hijacker ScePad SceRegMgr SceSystemService SceNet SceSysmodule SceUserService SceNetCtl SceSysCore kernel_sys SceAppInstUtil)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
