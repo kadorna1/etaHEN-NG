@@ -109,7 +109,11 @@ jobs:
         run: cmake --build "Source Code/build/ci" --target fps_elf --parallel "$(nproc)"
 
       - name: Build etaHEN bootstrapper and embedded services
-        run: cmake --build "Source Code/build/ci" --target bootstrapper --parallel "$(nproc)"
+        run: |
+          cmake --build "Source Code/build/ci" --target bootstrapper --parallel "$(nproc)"
+          test -s "Source Code/shellui/assets/etaHEN_toolbox.sxml"
+          test -s "Source Code/shellui/assets/etaHEN_Lite.sxml"
+          test -s "Source Code/shellui/assets/store.png"
 
       - name: Validate and package ELF outputs
         run: |
@@ -168,9 +172,10 @@ jobs:
           ## etaHEN-NG 2.5B-NG1 (experimental)
 
           - Bundles kstuff-ng 1.01 from the pinned kadorna1/kstuff-ng revision.
-          - The bundled kstuff-ng offset dispatcher contains the firmware tables present in that source revision: 1.00 through 14.23 (72 explicit firmware revisions).
-          - etaHEN's separate libhijacker userland offsets are extended with the published 11.00, 11.20, 11.60, 12.00, 12.02, 12.20, 12.40, 12.60, 12.70, 13.00, 13.20, 13.40, 13.42 and 13.60 profiles.
-          - 11.40 is not included in etaHEN's userland profile table because no source-backed profile was available. The kstuff table alone does not establish complete etaHEN support on 11.40 or 14.xx.
+          - The bundled kstuff-ng offset dispatcher includes the firmware tables present in that pinned source revision, spanning 1.00 through 14.23. This does not imply full etaHEN userland support on every firmware in that range.
+          - etaHEN's libhijacker userland offsets cover the published 11.00, 11.20, 11.60, 12.00, 12.02, 12.20, 12.40, 12.60, 12.70, 13.00, 13.20, 13.40, 13.42 and 13.60 profiles.
+          - SELF decryption pager-table mappings cover 10.20 through 13.60, including the 12.xx and 13.xx profiles. 11.40's pager mapping is known, but 11.40 is not enabled as a complete etaHEN profile because the source-backed Relapse profile set excludes it.
+          - etaHEN userland support above 13.60 is not claimed. The presence of newer kstuff tables alone is not sufficient to establish that support.
           - This release has not been validated on console hardware. Treat it as experimental and do not load it alongside another active kstuff payload.
           EOF
           gh release create "$TAG" dist/etaHEN-NG.elf dist/etaHEN-NG.elf.lzma dist/SHA256SUMS dist/BUILD-INFO.txt \
