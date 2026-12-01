@@ -3,6 +3,7 @@ PS5_PORT ?= 9021
 
 ELF := hen.elf
 BIN := hen.bin
+OBJCOPY ?= objcopy
 
 CFLAGS := -std=c++11 -Wall -Werror -D_KERNEL -I./include -O2 -fno-builtin -nostartfiles -nostdlib -fno-stack-protector -fno-plt -fPIC -Wno-error=frame-address -I${PS5_PAYLOAD_SDK}include/freebsd -g3
 #SFLAGS := -nostartfiles -nostdlib -fPIC
@@ -16,7 +17,7 @@ OBJS        := $(patsubst $(SDIR)/%.cpp, $(ODIR)/%.o, $(CXXFILES)) $(patsubst $(
 
 $(ELF): $(ODIR) $(OBJS)
 	$(CXX) $(ODIR)/*.o -o $(ELF) $(CFLAGS) $(LFLAGS)
-	objcopy -O binary $(ELF) $(BIN)
+	$(OBJCOPY) -O binary $(ELF) $(BIN)
 
 $(ODIR)/%.o: $(SDIR)/%.cpp
 	$(CXX) -c -o $@ $< $(CFLAGS)
