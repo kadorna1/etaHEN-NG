@@ -64,7 +64,6 @@ along with this program; see the file COPYING. If not, see
  #include <ps5/klog.h>
  #include <ps5/kernel.h>
 
- pid_t elfldr_spawn(const char* cwd, int stdio, uint8_t* elf, const char* name);
  int sceKernelMprotect(void* addr, size_t len, int prot);
 
  extern uint8_t kstuff_start[];
@@ -75,6 +74,13 @@ along with this program; see the file COPYING. If not, see
 
 int sceNotificationSend(int userId, bool isLogged, const char* payload);
  }
+
+static pid_t spawn_elfldr_payload(const char* cwd, int stdio,
+                                 uint8_t* elf, size_t elf_size,
+                                 const char* name) {
+  char* argv[] = {(char*)name, nullptr};
+  return elfldr_spawn_cwd(cwd, stdio, argv, elf, elf_size);
+}
 
  
 const char json_payload[] =
@@ -422,6 +428,32 @@ static void cleanup(void);
 
   #define ETAHEN_KSTUFF_STATUS_PATH "/data/etaHEN/kstuff.status"
 
+  #define ETAHEN_STARTUP_TRACE_PATH "/data/etaHEN/startup.trace"
+
+static void append_startup_trace(const char* stage, uint32_t fw_code,
+                                 long value, int result) {
+    char record[160];
+    int length = snprintf(record, sizeof(record),
+                          "%s fw=0x%04X value=%ld rc=%d\n",
+                          stage, fw_code, value, result);
+    if (length <= 0 || (size_t)length >= sizeof(record))
+        return;
+
+    int fd = open(ETAHEN_STARTUP_TRACE_PATH,
+                  O_WRONLY | O_CREAT | O_APPEND, 0666);
+    if (fd < 0) {
+        klog_printf("etaHEN startup trace open failed at %s: %d\n",
+                    stage, errno);
+        return;
+    }
+    ssize_t written = write(fd, record, (size_t)length);
+    close(fd);
+    if (written != length)
+        klog_printf("etaHEN startup trace write failed at %s: %d\n",
+                    stage, errno);
+}
+
+
 static uint8_t* get_embedded_kstuff_address() {
     if (kstuff_size < 4 || !is_elf_header(kstuff_start)) {
         return nullptr;
@@ -764,7 +796,7 @@ bool load_plugin(const char *path, const char *filename)
     }
 
     printf("loading elf %s\n", filename);
-    pid = elfldr_spawn("/", sock.fd, buf, header->titleID);
+    pid = spawn_elfldr_payload("/", sock.fd, buf, (size_t)st.st_size, header->titleID);
     if (pid >= 0)
       printf("  Launched!\n");
     else
@@ -851,7 +883,9 @@ bool load_plugin(const char *path, const char *filename)
   }
 
   printf("loading plugin %s\n", path);
-  pid = elfldr_spawn("/", sock.fd, elf, header->titleID);
+  pid = spawn_elfldr_payload("/", sock.fd, elf,
+                             (size_t)st.st_size - (size_t)(elf - buf),
+                             header->titleID);
   if (pid >= 0)
     printf("  Launched!\n");
   else
@@ -1049,6 +1083,12 @@ static bool is_supported_etaHEN_firmware(uint32_t fw_code) {
 }
 
 int main(void) {
+  mkdir("/data/etaHEN", 0777);
+  int trace_fd = open(ETAHEN_STARTUP_TRACE_PATH,
+                      O_WRONLY | O_CREAT | O_TRUNC, 0666);
+  if (trace_fd >= 0)
+    close(trace_fd);
+  append_startup_trace("BOOTSTRAPPER_MAIN_ENTER", 0, (long)getpid(), 0);
   // ptrace(PT_ATTACH, pid, 0, 0);
   /// clearFramePointer();
   int pid = -1;
@@ -1068,6 +1108,7 @@ int main(void) {
   }
 
   const uint32_t fw_code = sys_ver.version >> 16;
+  append_startup_trace("BOOTSTRAPPER_FW_DETECTED", fw_code, (long)getpid(), 0);
   if (!is_supported_etaHEN_firmware(fw_code)) {
       notify("Unsupported PS5 firmware profile: 0x%04X. etaHEN startup stopped.", fw_code);
       klog_printf("Unsupported firmware profile 0x%04X; no etaHEN offsets will be used.\\n", fw_code);
@@ -1079,9 +1120,23 @@ int main(void) {
   klog_puts("Jailbreaking the boostrapper ...");
   // launch socksrv.elf in a new processes
   if (elfldr_raise_privileges(getpid())) {
+    append_startup_trace("BOOTSTRAPPER_PRIVILEGE_FAILURE", fw_code,
+                         (long)getpid(), errno);
     notify("Unable to raise privileges");
     return -1;
   }
+  append_startup_trace("BOOTSTRAPPER_PRIVILEGES_OK", fw_code,
+                       (long)getpid(), 0);
+
+  if (elfldr_enable_debug_mode()) {
+    append_startup_trace("BOOTSTRAPPER_DEBUG_MODE_FAILURE", fw_code,
+                         (long)getpid(), errno);
+    notify("Unable to enable the kernel debug mode required by the ELF loader.");
+    klog_printf("ELF loader debug-mode initialization failed: %d\\n", errno);
+    return -1;
+  }
+  append_startup_trace("BOOTSTRAPPER_DEBUG_MODE_READY", fw_code,
+                       (long)getpid(), 0);
 
 #if BETA == 1
   printf("Get_code %d", GetDecryptedConsoleCode(
@@ -1165,6 +1220,8 @@ int main(void) {
   mkdir("/data/etaHEN/daemons", 0777);
   mkdir("/data/etaHEN/assets", 0777);
   mkdir("/data/etaHEN/games", 0777);
+  append_startup_trace("BOOTSTRAPPER_DIRECTORIES_READY", fw_code,
+                       (long)getpid(), 0);
 
   klog_printf("Registering signal handler ...");
   fault_handler_init(cleanup);
@@ -1181,10 +1238,14 @@ int main(void) {
     notify("failed to mount /system\nif you see this reboot");
     return -1;
   }
+  append_startup_trace("BOOTSTRAPPER_SYSTEM_MOUNTS_OK", fw_code,
+                       (long)getpid(), 0);
   klog_printf("   Success!\n");
 
   klog_printf("Writing embedded assets ...");
   write_embedded_assets();
+  append_startup_trace("BOOTSTRAPPER_ASSETS_WRITTEN", fw_code,
+                       (long)getpid(), 0);
   klog_printf("   Written!\n");
 
 	sceNotificationSend(0xFE, true, &json_payload[0]);
@@ -1199,6 +1260,8 @@ int main(void) {
   }
 
   klog_puts("   Success!");
+  append_startup_trace("BOOTSTRAPPER_UPDATE_UNMOUNTED", fw_code,
+                       (long)getpid(), 0);
 
 #if 1
   // On 3.00+, etaHEN requires the bundled kstuff-ng. Ignore legacy
@@ -1222,7 +1285,16 @@ int main(void) {
       }
 
       notify("Starting bundled kstuff-ng for firmware 0x%04X...", fw_code);
-      pid_t kstuff_pid = elfldr_spawn("/", STDOUT_FILENO, kstuff_address, "kstuff");
+      append_startup_trace("KSTUFF_SPAWN_BEGIN", fw_code, 0, 0);
+      char* kstuff_argv[] = {(char*)"kstuff", nullptr};
+      // kstuff uses absolute paths for its status and trace files. It does not
+      // need a cwd override, so inherit the bootstrapper cwd rather than making
+      // the kstuff handoff depend on the failing injected chdir path.
+      append_startup_trace("KSTUFF_CWD_INHERITED", fw_code, 0, 0);
+      pid_t kstuff_pid = elfldr_spawn_cwd(nullptr, STDOUT_FILENO, kstuff_argv,
+                                           kstuff_address, (size_t)kstuff_size);
+      append_startup_trace("KSTUFF_SPAWN_RETURN", fw_code,
+                           (long)kstuff_pid, (int)kstuff_pid);
       if (kstuff_pid <= 0) {
           notify("Unable to spawn bundled kstuff-ng (result %d).", (int)kstuff_pid);
           klog_printf("elfldr_spawn(kstuff-ng) failed: %d\\n", (int)kstuff_pid);
@@ -1230,6 +1302,8 @@ int main(void) {
       }
 
       if (!wait_for_embedded_kstuff(kstuff_pid, fw_code)) {
+          append_startup_trace("KSTUFF_WAIT_FAILED", fw_code,
+                               (long)kstuff_pid, -1);
           klog_puts("kstuff-ng did not reach READY; etaHEN services will not be started.");
           return -1;
       }
@@ -1248,7 +1322,9 @@ int main(void) {
     }
   }
 
-  if (elfldr_spawn("/", sock.fd, util_start, "etaHEN Utility Daemon") >= 0) {
+  char* util_argv[] = {(char*)"etaHEN Utility Daemon", nullptr};
+  if (elfldr_spawn_cwd("/", sock.fd, util_argv, util_start,
+                       (size_t)util_size) >= 0) {
       klog_printf("  Launched!\n");
     // Open the file with write permission, create if not exist, truncate to zero if exists
     int fd = open("/data/etaHEN/daemons/util.elf", O_WRONLY | O_CREAT | O_TRUNC, 0777);
@@ -1271,7 +1347,9 @@ int main(void) {
 
   klog_printf("Starting the main etaHEN daemon ...");
 
-  if (elfldr_spawn("/", sock.fd, daemon_start, "etaHEN Critical services") >= 0) {
+  char* daemon_argv[] = {(char*)"etaHEN Critical services", nullptr};
+  if (elfldr_spawn_cwd("/", sock.fd, daemon_argv, daemon_start,
+                       (size_t)daemon_size) >= 0) {
       klog_printf("  Launched!\n");
   } else {
       klog_printf("failed to launch main daemon\n");

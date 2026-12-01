@@ -29,9 +29,9 @@ set(D_CWD "${PROJECT_SOURCE_DIR}")
 include_directories	(SYSTEM "${PS5_PAYLOAD_SDK}")
 include_directories	(SYSTEM "${PS5_PAYLOAD_SDK}/include")
 
-set(D_SRC ${D_CWD}/src)
-
-file(GLOB SrcFiles ${D_SRC}/*.c ${D_SRC}../include/*.h)
+# Build the shared process/ELF launcher from the user's fork. The pt_*
+# implementation is compiled once into NineS and shared with its injectors.
+set(SrcFiles "${PROJECT_ROOT}/third_party/elfldr/elfldr.c")
 
 add_library(${PROJECT_NAME} STATIC ${SrcFiles})
 set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME "${PROJECT_NAME}")
@@ -48,5 +48,11 @@ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -D_POSIX_SOURCE -D_POSIX_C_SOURCE=200112 -D_
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fno-builtin -nostdlib -Wall") #  -nostartfiles
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fPIC")
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -gfull -O3 -march=znver2 -Wall -Werror")
-target_include_directories(${PROJECT_NAME} PRIVATE "${D_CWD}/include")
+target_include_directories(${PROJECT_NAME} PRIVATE
+    "${D_CWD}/include"
+    "${PROJECT_ROOT}/third_party/elfldr"
+)
+target_compile_definitions(${PROJECT_NAME} PRIVATE ETAHEN_STARTUP_TRACE=1)
+target_link_libraries(${PROJECT_NAME} PUBLIC NineS)
+add_dependencies(${PROJECT_NAME} NineS)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
