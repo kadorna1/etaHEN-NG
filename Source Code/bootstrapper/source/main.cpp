@@ -64,7 +64,6 @@ along with this program; see the file COPYING. If not, see
  #include <ps5/klog.h>
  #include <ps5/kernel.h>
 
- pid_t elfldr_spawn(const char* cwd, int stdio, uint8_t* elf, const char* name);
  int sceKernelMprotect(void* addr, size_t len, int prot);
 
  extern uint8_t kstuff_start[];
