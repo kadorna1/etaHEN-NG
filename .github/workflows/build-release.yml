@@ -71,7 +71,7 @@ jobs:
         run: |
           test "$(git -C kstuff-ng rev-parse HEAD)" = "e6688d05f91952cac663ae968c47f701eb826062"
           grep -q 'write_startup_status("READY"' kstuff-ng/src/main.c
-          grep -q 'status, fw_code, (long)getpid()' kstuff-ng/src/main.c
+          grep -q 'state, fw_code, (long)getpid()' kstuff-ng/src/main.c
           grep -q 'FPKG_RESUME_GATE_ALREADY_RESIDENT' kstuff-ng/src/fpkg/fpkg_manager.c
           git -C kstuff-ng submodule status --recursive
           test -f kstuff-ng/module/BearSSL/src/ssl/ssl_engine.c
