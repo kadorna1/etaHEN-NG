@@ -85,13 +85,13 @@ jobs:
       - name: Download pinned etaHEN embedded payloads
         run: |
           curl --fail --location --retry 3 \
-            "${a}?cachebust=${GITHUB_RUN_ID}" \
+            "https://github.com/Pharaoh2k/ps5debug-NG/releases/download/1.3.3/ps5debug-NG_v1.3.3.elf?cachebust=${GITHUB_RUN_ID}" \
             -o "Source Code/daemon/assets/ps5debug.elf"
           printf '%s  %s\n' \
             f1e78d611ac432a495815a7ef7cd88f5dd9bcb60e229974acbf1d6eb4531fb4c \
             "Source Code/daemon/assets/ps5debug.elf" | sha256sum --check
           curl --fail --location --retry 3 \
-            "${b}?cachebust=${GITHUB_RUN_ID}" \
+            "https://github.com/EchoStretch/ps5-app-dumper/releases/download/v2.10/ps5-app-dumper_v2.10.elf?cachebust=${GITHUB_RUN_ID}" \
             -o "Source Code/daemon/assets/ps5-app-dumper.elf"
           printf '%s  %s\n' \
             c850f1df6f2787824d6ddeeed69ce4144e00569b32135973401c2985cfb0345b \
