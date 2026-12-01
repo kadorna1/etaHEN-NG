@@ -2,6 +2,6 @@
 .text
 
 .section .text.prologue
-.global _start
-_start:
+.global hen_kernel_entry
+hen_kernel_entry:
     jmp		kernel_main
