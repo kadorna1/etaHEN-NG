@@ -7,7 +7,7 @@ OBJCOPY ?= objcopy
 
 CFLAGS := -std=c++11 -Wall -Werror -D_KERNEL -I./include -O2 -fno-builtin -fno-stack-protector -fno-plt -fPIC -Wno-error=frame-address -I${PS5_PAYLOAD_SDK}include/freebsd -g3
 #SFLAGS := -fPIC
-LFLAGS := -nostdlib -Xlinker -T ./link.x -Wl,--build-id=none
+LFLAGS := -nostartfiles -nostdlib -Wno-unused-command-line-argument -Xlinker -T ./link.x -Wl,--build-id=none
 
 ODIR        := build
 SDIR        := src
