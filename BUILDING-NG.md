@@ -15,8 +15,10 @@ etaHEN also has userland kernel-data lookups in libhijacker; they are not
 provided by kstuff. Those lookups now include 11.00, 11.20, 11.60 and all the
 12.00–13.60 profiles listed above. 11.40 is intentionally not enabled because
 the public source-backed profile set used for these offsets excludes it.
-Likewise, kstuff's 14.xx tables do not by themselves establish full etaHEN
-support on 14.xx, so the release does not claim that.
+Likewise, kstuff's 14.xx kernel tables do not by themselves establish full
+etaHEN userland or feature support on 14.xx. The standard kstuff-ng build also
+leaves its optional 14.x FPKG profiles disabled; that optional path is not
+enabled in this release.
 
 The added userland profiles are sourced from the published
 [GronedWaffel/etahen-11.00-13.60 profile data](https://github.com/GronedWaffel/etahen-11.00-13.60/blob/89123ffbc9d14a4515c74800b00124595de60348/Source%20Code/include/port_firmware.h).
@@ -49,9 +51,11 @@ The GitHub Actions workflow pins:
 - ps5debug-NG v1.3.3 and ps5-app-dumper v2.10, each SHA-256 checked.
 
 On a push to main with [release] in the commit message, the workflow builds
-etaHEN-NG.elf and etaHEN-NG.elf.lzma, validates their presence and ELF header,
-and publishes the experimental v2.5B-NG1 GitHub release. Pull requests and
-manual workflow dispatches build artifacts without publishing.
+the final etaHEN-NG.elf entrypoint through the unpacker target. It also uploads
+the compressed bootstrapper as etaHEN-NG-bootstrapper.elf.lzma for diagnostics,
+validates the ELF header and checksums, and publishes the experimental
+v2.5B-NG1 GitHub release. Pull requests and manual workflow dispatches build
+artifacts without publishing.
 
 The ELF is a kernel payload. Do not treat CI success as proof of runtime
 compatibility; test on the intended firmware with a recovery path, and never
