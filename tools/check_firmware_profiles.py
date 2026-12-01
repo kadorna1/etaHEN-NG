@@ -51,6 +51,8 @@ def main() -> None:
     bootstrap = read(eta_root / "bootstrapper/source/main.cpp")
     kstuff_offsets = read(kstuff_root / "src/core/offsets.c")
     kstuff_main = read(kstuff_root / "src/main.c")
+    elfldr_header = read(eta_root / "bootstrapper/include/elfldr.h")
+    elfldr_impl = read(eta_root / "libelfldr/src/elfldr.c")
     kstuff_table = kstuff_root / "src/core/offsets/13_60.h"
 
     constants = {
@@ -62,6 +64,10 @@ def main() -> None:
     }
     if "V1360" not in constants or constants["V1360"] != 0x13600000:
         fail("V1360 must be defined as 0x13600000")
+    if "const uint32_t fw_code = sys_ver.version >> 16;" not in bootstrap:
+        fail("bootstrapper does not normalize the detected firmware code")
+    if "r0gdb_get_fw_version() >> 16" not in kstuff_main:
+        fail("kstuff does not normalize its independently detected firmware code")
 
     table_names = (
         "allproc",
@@ -133,6 +139,23 @@ def main() -> None:
         fail("etaHEN does not reject failed kstuff spawns")
     if "if (!wait_for_embedded_kstuff(kstuff_pid, fw_code))" not in bootstrap:
         fail("etaHEN does not fail closed when kstuff readiness fails")
+    if "if (unlink(ETAHEN_KSTUFF_STATUS_PATH) < 0 && errno != ENOENT)" not in bootstrap:
+        fail("etaHEN does not fail closed when stale status cannot be removed")
+    if 'mkdir("/data/etaHEN", 0777);' not in bootstrap:
+        fail("bootstrapper does not create the status-file parent directory")
+    if "pid_t elfldr_spawn(" not in elfldr_header or "return pid;" not in braced_body(
+        elfldr_impl, "elfldr_spawn(", "elfldr_spawn"
+    ):
+        fail("elfldr_spawn no longer provides the child PID required by the handshake")
+    if bootstrap.find('if (!wait_for_embedded_kstuff(kstuff_pid, fw_code))') > bootstrap.find(
+        'klog_printf("Starting Utility etaHEN services')
+    ):
+        fail("etaHEN services are launched before kstuff readiness is verified")
+    core_init = kstuff_main.find("int rv = core_main(")
+    ready_write = kstuff_main.find('write_startup_status("READY"')
+    core_error = kstuff_main.find('write_startup_status("ERROR_CORE_INITIALIZATION"')
+    if core_init < 0 or ready_write < core_init or core_error < core_init:
+        fail("kstuff READY/error status is not gated on core_main initialization")
 
     print(
         "Firmware profiles OK: "
