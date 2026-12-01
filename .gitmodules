@@ -1,0 +1,3 @@
+[submodule "Source Code/third_party/elfldr"]
+	path = Source Code/third_party/elfldr
+	url = https://github.com/kadorna1/elfldr.git
