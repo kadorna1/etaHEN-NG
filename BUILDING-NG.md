@@ -11,6 +11,12 @@ kstuff-ng 1.01 from:
 - PS5 Payload SDK: v0.43 (SHA-256 verified)
 
 The release remains experimental until tested on physical PS5 hardware.
+The previous `v2.5B-NG1` release is superseded: it lacks the PID-bound
+readiness handshake and should not be used for further testing.
+
+The NG2 launcher source includes the firmware gate and readiness protocol;
+the bundled kstuff source is pinned independently in the workflow. The
+release workflow runs the firmware consistency checker before compiling.
 
 ## Firmware detection and offset selection
 
