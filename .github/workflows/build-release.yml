@@ -171,6 +171,7 @@ jobs:
           kstuff-ng source: e6688d05f91952cac663ae968c47f701eb826062 (1.01; PID-bound etaHEN startup status handshake)
           PS5 Payload SDK: v0.43
           Primary payload: etaHEN.elf (unpacker entrypoint embedding the compressed bootstrapper)
+          Startup: exact firmware gate; embedded kstuff-ng only; PID-bound READY handshake; 30-second fail-closed timeout
           Internal component: etaHEN-NG-bootstrapper.elf.lzma
           Build target: PS5 13.60 SDK headers; runtime offsets are firmware-selected
           kstuff FPKG policy: standard upstream default, 14.x optional profiles disabled
