@@ -856,9 +856,7 @@ elfldr_exec(pid_t pid, uint8_t* elf) {
 pid_t
 elfldr_spawn(const char* cwd, int stdio, uint8_t* elf, const char* name) {
   elfldr_trace("ELFLDR_SPAWN_ENTER", -1, (long)elf, 0);
-  uint8_t int3instr = 0xcc;
   intptr_t brkpoint;
-  uint8_t orginstr;
   pid_t pid = -1;
   char* argv[] = { (char*)"Spawner", NULL };
 
