@@ -15,6 +15,7 @@ along with this program; see the file COPYING. If not, see
 <http://www.gnu.org/licenses/>.  */
 
 #include <elf.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <signal.h>
@@ -41,6 +42,26 @@ along with this program; see the file COPYING. If not, see
 
 #include "elfldr.h"
 #include "pt.h"
+
+
+#define ETAHEN_STARTUP_TRACE_PATH "/data/etaHEN/startup.trace"
+
+static void elfldr_trace(const char* stage, pid_t pid, long result, int error) {
+  char record[176];
+  int length = snprintf(record, sizeof(record),
+                        "%s pid=%ld rc=%ld errno=%d\n",
+                        stage, (long)pid, result, error);
+  if (length <= 0 || (size_t)length >= sizeof(record))
+    return;
+
+  int fd = open(ETAHEN_STARTUP_TRACE_PATH,
+                O_WRONLY | O_CREAT | O_APPEND, 0666);
+  if (fd < 0)
+    return;
+  (void)write(fd, record, (size_t)length);
+  close(fd);
+}
+
 
 
 #ifndef IPV6_2292PKTOPTIONS
@@ -419,39 +440,58 @@ elfldr_raise_privileges(pid_t pid) {
  **/
 static int
 elfldr_prepare_exec(pid_t pid, uint8_t *elf) {
+  elfldr_trace("ELFLDR_PREPARE_EXEC_BEGIN", pid, 0, 0);
   uint8_t call_rax[] = {0xff, 0xd0};
   intptr_t entry;
   intptr_t args;
   struct reg r;
 
-  if(pt_getregs(pid, &r)) {
+  int step_result = pt_getregs(pid, &r);
+  if(step_result) {
+    int step_errno = errno;
+    elfldr_trace("ELFLDR_GETREGS_FAILED", pid, step_result, step_errno);
     perror("pt_getregs");
     return -1;
   }
+  elfldr_trace("ELFLDR_GETREGS_OK", pid, 0, 0);
 
-  if(!(entry=elfldr_load(pid, elf))) {
+  entry = elfldr_load(pid, elf);
+  if(!entry) {
+    elfldr_trace("ELFLDR_LOAD_FAILED", pid, 0, errno);
     puts("elfldr_load failed");
     return -1;
   }
+  elfldr_trace("ELFLDR_LOAD_OK", pid, (long)entry, 0);
 
-  if(!(args=elfldr_payload_args(pid))) {
+  args = elfldr_payload_args(pid);
+  if(!args) {
+    elfldr_trace("ELFLDR_PAYLOAD_ARGS_FAILED", pid, 0, errno);
     puts("elfldr_payload_args failed");
     return -1;
   }
+  elfldr_trace("ELFLDR_PAYLOAD_ARGS_OK", pid, (long)args, 0);
 
-  if(mdbg_copyin(pid, call_rax, r.r_rip, sizeof(call_rax))) {
+  step_result = mdbg_copyin(pid, call_rax, r.r_rip, sizeof(call_rax));
+  if(step_result) {
+    int step_errno = errno;
+    elfldr_trace("ELFLDR_ENTRY_PATCH_FAILED", pid, step_result, step_errno);
     perror("mdbg_copyin");
     return -1;
   }
+  elfldr_trace("ELFLDR_ENTRY_PATCH_OK", pid, 0, 0);
 
   r.r_rax = entry;
   r.r_rdi = args;
 
-  if(pt_setregs(pid, &r)) {
+  step_result = pt_setregs(pid, &r);
+  if(step_result) {
+    int step_errno = errno;
+    elfldr_trace("ELFLDR_SETREGS_FAILED", pid, step_result, step_errno);
     perror("pt_setregs");
     return -1;
   }
 
+  elfldr_trace("ELFLDR_PREPARE_EXEC_OK", pid, 0, 0);
   return 0;
 }
 
@@ -651,34 +691,46 @@ elfldr_set_stdio(pid_t pid, int stdio) {
 
 int
 elfldr_exec(pid_t pid, uint8_t* elf) {
+  elfldr_trace("ELFLDR_EXEC_BEGIN", pid, 0, 0);
   uint8_t privcaps[16] = {0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,
                           0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff};
   uint8_t orgcaps[16];
 
-  if(kernel_get_ucred_caps(pid, orgcaps)) {
+  int step_result = kernel_get_ucred_caps(pid, orgcaps);
+  if(step_result) {
+    elfldr_trace("ELFLDR_GET_CAPS_FAILED", pid, step_result, errno);
     puts("kernel_get_ucred_caps failed");
     return -1;
   }
-  if(kernel_set_ucred_caps(pid, privcaps)) {
+  step_result = kernel_set_ucred_caps(pid, privcaps);
+  if(step_result) {
+    elfldr_trace("ELFLDR_SET_PRIV_CAPS_FAILED", pid, step_result, errno);
     puts("kernel_set_ucred_caps failed");
     return -1;
   }
 
-  if(elfldr_prepare_exec(pid, elf)) {
+  step_result = elfldr_prepare_exec(pid, elf);
+  if(step_result) {
+    elfldr_trace("ELFLDR_PREPARE_EXEC_FAILED", pid, step_result, errno);
     puts("elfldr_prepare_exec failed");
     return -1;
   }
 
-  if(kernel_set_ucred_caps(pid, orgcaps)) {
+  step_result = kernel_set_ucred_caps(pid, orgcaps);
+  if(step_result) {
+    elfldr_trace("ELFLDR_RESTORE_CAPS_FAILED", pid, step_result, errno);
     puts("kernel_set_ucred_caps failed");
     return -1;
   }
 
-  if(pt_detach(pid, 0)) {
+  step_result = pt_detach(pid, 0);
+  if(step_result) {
+    elfldr_trace("ELFLDR_DETACH_FAILED", pid, step_result, errno);
     perror("pt_detach");
     return -1;
   }
 
+  elfldr_trace("ELFLDR_EXEC_OK", pid, 0, 0);
   return 0;
 }
 
@@ -688,61 +740,90 @@ elfldr_exec(pid_t pid, uint8_t* elf) {
  **/
 pid_t
 elfldr_spawn(const char* cwd, int stdio, uint8_t* elf, const char* name) {
+  elfldr_trace("ELFLDR_SPAWN_ENTER", -1, (long)elf, 0);
   uint8_t int3instr = 0xcc;
   intptr_t brkpoint;
   uint8_t orginstr;
   pid_t pid = -1;
   char* argv[] = { (char*)"Spawner", NULL };
 
-  if(sceKernelSpawn(&pid, 1, SceSpZeroConf, 0, argv)) {
+  int step_result = sceKernelSpawn(&pid, 1, SceSpZeroConf, 0, argv);
+  if(step_result) {
+    int step_errno = errno;
+    elfldr_trace("ELFLDR_SCEKERNELSPAWN_FAILED", pid, step_result, step_errno);
     perror("sceKernelSpawn");
     return -1;
   }
+  elfldr_trace("ELFLDR_SCEKERNELSPAWN_OK", pid, step_result, 0);
 
-  elfldr_raise_privileges(pid);
+  step_result = elfldr_raise_privileges(pid);
+  elfldr_trace(step_result ? "ELFLDR_CHILD_PRIVILEGES_FAILED"
+                           : "ELFLDR_CHILD_PRIVILEGES_OK",
+               pid, step_result, errno);
 
   // The proc is now in the STOP state, with the instruction pointer pointing
   // at the libkernel entry. Let the kernel assign process parameters accessed
   // via sceKernelGetProcParam()
-  if(pt_syscall(pid, 599)) {
+  step_result = pt_syscall(pid, 599);
+  if(step_result) {
+    elfldr_trace("ELFLDR_PROCESS_NEEDED_RELOCATE_FAILED", pid,
+                 step_result, errno);
     puts("sys_dynlib_process_needed_and_relocate failed");
     pt_detach(pid, SIGKILL);
     return -1;
   }
+  elfldr_trace("ELFLDR_PROCESS_NEEDED_RELOCATE_OK", pid, 0, 0);
 
   // Allow libc to allocate arbitrary amount of memory.
-  elfldr_set_heap_size(pid, -1);
+  step_result = elfldr_set_heap_size(pid, -1);
+  elfldr_trace(step_result ? "ELFLDR_HEAP_SETUP_FAILED"
+                           : "ELFLDR_HEAP_SETUP_OK",
+               pid, step_result, errno);
 
   //Insert a breakpoint at the eboot entry.
-  if(!(brkpoint=kernel_dynlib_entry_addr(pid, 0))) {
+  brkpoint = kernel_dynlib_entry_addr(pid, 0);
+  if(!brkpoint) {
+    elfldr_trace("ELFLDR_ENTRY_ADDRESS_FAILED", pid, 0, errno);
     puts("kernel_dynlib_entry_addr failed");
     pt_detach(pid, SIGKILL);
     return -1;
   }
+  elfldr_trace("ELFLDR_ENTRY_ADDRESS_OK", pid, (long)brkpoint, 0);
   brkpoint += 58;// offset to invocation of main()
-  if(mdbg_copyout(pid, brkpoint, &orginstr, sizeof(orginstr))) {
+  step_result = mdbg_copyout(pid, brkpoint, &orginstr, sizeof(orginstr));
+  if(step_result) {
+    elfldr_trace("ELFLDR_BREAKPOINT_READ_FAILED", pid, step_result, errno);
     perror("mdbg_copyout");
     pt_detach(pid, SIGKILL);
     return -1;
   }
-  if(mdbg_copyin(pid, &int3instr, brkpoint, sizeof(int3instr))) {
+  step_result = mdbg_copyin(pid, &int3instr, brkpoint, sizeof(int3instr));
+  if(step_result) {
+    elfldr_trace("ELFLDR_BREAKPOINT_WRITE_FAILED", pid, step_result, errno);
     perror("mdbg_copyin");
     pt_detach(pid, SIGKILL);
     return -1;
   }
 
   // Continue execution until we hit the breakpoint, then remove it.
-  if(pt_continue(pid, SIGCONT)) {
+  step_result = pt_continue(pid, SIGCONT);
+  if(step_result) {
+    elfldr_trace("ELFLDR_CONTINUE_FAILED", pid, step_result, errno);
     perror("pt_continue");
     pt_detach(pid, SIGKILL);
     return -1;
   }
-  if(waitpid(pid, 0, 0) == -1) {
+  int wait_status = 0;
+  pid_t wait_result = waitpid(pid, &wait_status, 0);
+  if(wait_result == -1) {
+    elfldr_trace("ELFLDR_WAITPID_FAILED", pid, wait_result, errno);
     perror("waitpid");
     pt_detach(pid, SIGKILL);
     return -1;
   }
+  elfldr_trace("ELFLDR_WAITPID_RETURNED", pid, wait_status, 0);
   if(mdbg_copyin(pid, &orginstr, brkpoint, sizeof(orginstr))) {
+    elfldr_trace("ELFLDR_BREAKPOINT_RESTORE_FAILED", pid, -1, errno);
     perror("mdbg_copyin");
     pt_detach(pid, SIGKILL);
     return -1;
@@ -754,12 +835,15 @@ elfldr_spawn(const char* cwd, int stdio, uint8_t* elf, const char* name) {
   elfldr_set_stdio(pid, stdio);
 
   // Execute the ELF
-  if(elfldr_exec(pid, elf)) {
+  step_result = elfldr_exec(pid, elf);
+  if(step_result) {
+    elfldr_trace("ELFLDR_EXEC_FAILED", pid, step_result, errno);
     kill(pid, SIGKILL);
     return -1;
   }
 
   elfldr_set_procname(pid, name);
+  elfldr_trace("ELFLDR_SPAWN_SUCCESS", pid, pid, 0);
 
   return pid;
 }
