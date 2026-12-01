@@ -439,23 +439,28 @@ static bool wait_for_embedded_kstuff(pid_t kstuff_pid, uint32_t expected_fw_code
             close(fd);
             if (count > 0) {
                 status[count] = '\0';
-                // Ignore a transient partial write; the next poll will read
-                // the complete status record.
+                // Act only on a complete status record.
                 if (status[count - 1] == '\n') {
-                    if (strncmp(status, "READY ", 6) == 0) {
-                        unsigned int loaded_fw_code = 0;
-                        if (sscanf(status + 6, "%x", &loaded_fw_code) != 1 ||
-                            loaded_fw_code != expected_fw_code) {
-                            notify("Bundled kstuff-ng firmware mismatch. etaHEN: 0x%04X, kstuff: %s",
-                                   expected_fw_code, status + 6);
+                    char state[32] = {};
+                    unsigned int loaded_fw_code = 0;
+                    long status_pid = -1;
+                    if (sscanf(status, "%31s %x %ld", state,
+                               &loaded_fw_code, &status_pid) == 3 &&
+                        status_pid == (long)kstuff_pid) {
+                        if (strncmp(state, "ERROR_", 6) == 0) {
+                            notify("Bundled kstuff-ng initialization failed: %s", status);
                             return false;
                         }
-                        return true;
+                        if (loaded_fw_code != expected_fw_code) {
+                            notify("Bundled kstuff-ng firmware mismatch. etaHEN: 0x%04X, kstuff: 0x%04X",
+                                   expected_fw_code, loaded_fw_code);
+                            return false;
+                        }
+                        if (strcmp(state, "READY") == 0)
+                            return true;
+                        // STARTING is expected. Unknown states remain pending.
                     }
-                    if (strncmp(status, "ERROR_", 6) == 0) {
-                        notify("Bundled kstuff-ng initialization failed: %s", status);
-                        return false;
-                    }
+                    // A record from another PID is stale and ignored.
                 }
             }
         }
@@ -469,8 +474,7 @@ static bool wait_for_embedded_kstuff(pid_t kstuff_pid, uint32_t expected_fw_code
 
     notify("Timed out waiting for bundled kstuff-ng initialization.");
     return false;
-}
- 
+} 
  bool if_exists(const char *path) {
    struct stat buffer;
    return (stat(path, &buffer) == 0);
@@ -1205,7 +1209,11 @@ int main(void) {
           klog_puts("Ignoring legacy no_kstuff marker; this release requires bundled kstuff-ng.");
       }
 
-      unlink(ETAHEN_KSTUFF_STATUS_PATH);
+      if (unlink(ETAHEN_KSTUFF_STATUS_PATH) < 0 && errno != ENOENT) {
+          notify("Unable to clear old kstuff-ng startup status (%d).", errno);
+          klog_printf("Cannot clear stale kstuff status: %d\\n", errno);
+          return -1;
+      }
       uint8_t* kstuff_address = get_embedded_kstuff_address();
       if (!kstuff_address) {
           notify("The embedded kstuff-ng ELF is missing or invalid.");
