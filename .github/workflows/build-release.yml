@@ -115,7 +115,7 @@ jobs:
 
       - name: Build standalone ELF loader from the pinned fork
         run: |
-          test "$(git -C "Source Code/third_party/elfldr" rev-parse HEAD)" = "2c4b5252b804508f791b11b4caca56626919d17a"
+          test "$(git -C "Source Code/third_party/elfldr" rev-parse HEAD)" = "c87856355635a463f53fc83177e7993abbe3c475"
           make -C "Source Code/third_party/elfldr" -j"$(nproc)" PS5_PAYLOAD_SDK="$PS5_PAYLOAD_SDK"
           test -s "Source Code/third_party/elfldr/elfldr-ps5.elf"
           mkdir -p "Source Code/util/assets"
@@ -173,7 +173,7 @@ jobs:
           Primary payload: etaHEN.elf (unpacker entrypoint embedding the compressed bootstrapper)
           Startup: exact firmware gate; debug-mode initialization; forked ELF loader uses libkernel-owned dependency relocation and entry breakpoints
           Bundled kstuff: embedded kstuff-ng only; PID-bound READY handshake; 30-second fail-closed timeout
-          ELF loader: kadorna1/elfldr integration commit 2c4b5252b804508f791b11b4caca56626919d17a
+          ELF loader: kadorna1/elfldr integration commit c87856355635a463f53fc83177e7993abbe3c475
           Internal component: etaHEN-NG-bootstrapper.elf.lzma
           Build target: PS5 13.60 SDK headers; runtime offsets are firmware-selected
           kstuff FPKG policy: standard upstream default, 14.x optional profiles disabled
