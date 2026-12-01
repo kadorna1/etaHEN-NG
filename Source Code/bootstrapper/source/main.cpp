@@ -438,10 +438,10 @@ static bool wait_for_embedded_kstuff(pid_t kstuff_pid, uint32_t expected_fw_code
             ssize_t count = read(fd, status, sizeof(status) - 1);
             close(fd);
             if (count > 0) {
-                status[count] = '\\0';
+                status[count] = '\0';
                 // Ignore a transient partial write; the next poll will read
                 // the complete status record.
-                if (status[count - 1] == '\\n') {
+                if (status[count - 1] == '\n') {
                     if (strncmp(status, "READY ", 6) == 0) {
                         unsigned int loaded_fw_code = 0;
                         if (sscanf(status + 6, "%x", &loaded_fw_code) != 1 ||
