@@ -158,7 +158,7 @@ jobs:
           cp "Source Code/bin/bootstrapper.elf.lzma" dist/etaHEN-NG-bootstrapper.elf.lzma
           readelf -h dist/etaHEN-NG.elf | grep -q 'ELF64'
           readelf -h dist/etaHEN-NG.elf | grep -q 'Advanced Micro Devices X86-64'
-          sha256sum dist/etaHEN-NG.elf dist/etaHEN-NG-bootstrapper.elf.lzma > dist/SHA256SUMS
+          (cd dist && sha256sum etaHEN-NG.elf etaHEN-NG-bootstrapper.elf.lzma > SHA256SUMS)
           cat > dist/BUILD-INFO.txt <<EOF
           etaHEN-NG release candidate
           etaHEN source: $GITHUB_SHA
