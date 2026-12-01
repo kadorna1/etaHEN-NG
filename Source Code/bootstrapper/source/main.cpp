@@ -76,6 +76,13 @@ along with this program; see the file COPYING. If not, see
 int sceNotificationSend(int userId, bool isLogged, const char* payload);
  }
 
+static pid_t spawn_elfldr_payload(const char* cwd, int stdio,
+                                 uint8_t* elf, size_t elf_size,
+                                 const char* name) {
+  char* argv[] = {(char*)name, nullptr};
+  return elfldr_spawn_cwd(cwd, stdio, argv, elf, elf_size);
+}
+
  
 const char json_payload[] =
      "{\n"
@@ -790,7 +797,7 @@ bool load_plugin(const char *path, const char *filename)
     }
 
     printf("loading elf %s\n", filename);
-    pid = elfldr_spawn("/", sock.fd, buf, header->titleID);
+    pid = spawn_elfldr_payload("/", sock.fd, buf, (size_t)st.st_size, header->titleID);
     if (pid >= 0)
       printf("  Launched!\n");
     else
@@ -877,7 +884,9 @@ bool load_plugin(const char *path, const char *filename)
   }
 
   printf("loading plugin %s\n", path);
-  pid = elfldr_spawn("/", sock.fd, elf, header->titleID);
+  pid = spawn_elfldr_payload("/", sock.fd, elf,
+                             (size_t)st.st_size - (size_t)(elf - buf),
+                             header->titleID);
   if (pid >= 0)
     printf("  Launched!\n");
   else
@@ -1120,6 +1129,16 @@ int main(void) {
   append_startup_trace("BOOTSTRAPPER_PRIVILEGES_OK", fw_code,
                        (long)getpid(), 0);
 
+  if (elfldr_enable_debug_mode()) {
+    append_startup_trace("BOOTSTRAPPER_DEBUG_MODE_FAILURE", fw_code,
+                         (long)getpid(), errno);
+    notify("Unable to enable the kernel debug mode required by the ELF loader.");
+    klog_printf("ELF loader debug-mode initialization failed: %d\\n", errno);
+    return -1;
+  }
+  append_startup_trace("BOOTSTRAPPER_DEBUG_MODE_READY", fw_code,
+                       (long)getpid(), 0);
+
 #if BETA == 1
   printf("Get_code %d", GetDecryptedConsoleCode(
                             &out[0])); // ignore return value because we need to
@@ -1268,7 +1287,9 @@ int main(void) {
 
       notify("Starting bundled kstuff-ng for firmware 0x%04X...", fw_code);
       append_startup_trace("KSTUFF_SPAWN_BEGIN", fw_code, 0, 0);
-      pid_t kstuff_pid = elfldr_spawn("/", STDOUT_FILENO, kstuff_address, "kstuff");
+      char* kstuff_argv[] = {(char*)"kstuff", nullptr};
+      pid_t kstuff_pid = elfldr_spawn_cwd("/", STDOUT_FILENO, kstuff_argv,
+                                           kstuff_address, (size_t)kstuff_size);
       append_startup_trace("KSTUFF_SPAWN_RETURN", fw_code,
                            (long)kstuff_pid, (int)kstuff_pid);
       if (kstuff_pid <= 0) {
@@ -1298,7 +1319,9 @@ int main(void) {
     }
   }
 
-  if (elfldr_spawn("/", sock.fd, util_start, "etaHEN Utility Daemon") >= 0) {
+  char* util_argv[] = {(char*)"etaHEN Utility Daemon", nullptr};
+  if (elfldr_spawn_cwd("/", sock.fd, util_argv, util_start,
+                       (size_t)util_size) >= 0) {
       klog_printf("  Launched!\n");
     // Open the file with write permission, create if not exist, truncate to zero if exists
     int fd = open("/data/etaHEN/daemons/util.elf", O_WRONLY | O_CREAT | O_TRUNC, 0777);
@@ -1321,7 +1344,9 @@ int main(void) {
 
   klog_printf("Starting the main etaHEN daemon ...");
 
-  if (elfldr_spawn("/", sock.fd, daemon_start, "etaHEN Critical services") >= 0) {
+  char* daemon_argv[] = {(char*)"etaHEN Critical services", nullptr};
+  if (elfldr_spawn_cwd("/", sock.fd, daemon_argv, daemon_start,
+                       (size_t)daemon_size) >= 0) {
       klog_printf("  Launched!\n");
   } else {
       klog_printf("failed to launch main daemon\n");
