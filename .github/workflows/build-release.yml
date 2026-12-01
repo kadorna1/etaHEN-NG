@@ -97,6 +97,36 @@ jobs:
             c850f1df6f2787824d6ddeeed69ce4144e00569b32135973401c2985cfb0345b \
             "Source Code/daemon/assets/ps5-app-dumper.elf" | sha256sum --check
 
+      - name: Materialize checked-in ELF loader payload
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          import re
+
+          header = pathlib.Path("Source Code/lib/elfldr.elf.h").read_text()
+          match = re.search(r"elfldr_elf\\s*\\[\\]\\s*=\\s*\\{([^}]*)\\};", header, re.S)
+          if not match:
+              raise SystemExit("elfldr_elf byte array not found")
+          payload = bytes(int(value, 16) for value in re.findall(r"0x([0-9a-fA-F]{2})", match.group(1)))
+          if len(payload) != 97784 or payload[:4] != b"\\x7fELF" or payload[4] != 2 or payload[5] != 1 or payload[18:20] != b"\\x3e\\x00":
+              raise SystemExit(f"unexpected embedded elfldr image: {len(payload)} bytes or invalid ELF header")
+          output = pathlib.Path("Source Code/util/assets/elfldr.elf")
+          output.parent.mkdir(parents=True, exist_ok=True)
+          output.write_bytes(payload)
+          print(f"Materialized {output}: {len(payload)} bytes")
+          PY
+
+      - name: Build legacy Byepervisor HEN helper
+        run: |
+          make -C "Source Code/bootstrapper/Byepervisor/hen" -j"$(nproc)" \\
+            CXX="$PS5_PAYLOAD_SDK/bin/prospero-clang++ --target=x86_64-sie-ps5 --sysroot=$PS5_PAYLOAD_SDK/target -isystem $PS5_PAYLOAD_SDK/include -isystem $PS5_PAYLOAD_SDK" \\
+            AS="$PS5_PAYLOAD_SDK/bin/prospero-clang --target=x86_64-sie-ps5 --sysroot=$PS5_PAYLOAD_SDK/target" \\
+            OBJCOPY="$PS5_PAYLOAD_SDK/bin/prospero-objcopy" \\
+            PS5_PAYLOAD_SDK="$PS5_PAYLOAD_SDK/"
+          test -s "Source Code/bootstrapper/Byepervisor/hen/hen.elf"
+          test -s "Source Code/bootstrapper/Byepervisor/hen/hen.bin"
+          readelf -h "Source Code/bootstrapper/Byepervisor/hen/hen.elf" | grep -q 'ELF64'
+
       - name: Configure etaHEN-NG for PS5
         run: |
           cmake -S "Source Code" -B "Source Code/build/ci" -G Ninja \
