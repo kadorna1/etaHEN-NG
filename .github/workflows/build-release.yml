@@ -25,7 +25,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: kadorna1/kstuff-ng
-          ref: e6688d05f91952cac663ae968c47f701eb826062
+          ref: d6d5e5124c3ac702b12861f5da4ebaaa38303787
           path: kstuff-ng
           persist-credentials: false
           submodules: recursive
@@ -69,10 +69,14 @@ jobs:
 
       - name: Verify kstuff-ng source and modules
         run: |
-          test "$(git -C kstuff-ng rev-parse HEAD)" = "e6688d05f91952cac663ae968c47f701eb826062"
+          test "$(git -C kstuff-ng rev-parse HEAD)" = "d6d5e5124c3ac702b12861f5da4ebaaa38303787"
           grep -q 'write_startup_status("READY"' kstuff-ng/src/main.c
           grep -q 'state, fw_code, (long)getpid()' kstuff-ng/src/main.c
           grep -q 'FPKG_RESUME_GATE_ALREADY_RESIDENT' kstuff-ng/src/fpkg/fpkg_manager.c
+          grep -q 'KSTUFF_MAIN_ENTER' kstuff-ng/src/main.c
+          grep -q 'KSTUFF_CORE_ENTER' kstuff-ng/src/main.c
+          grep -q 'KSTUFF_SPAWN_BEGIN' "Source Code/bootstrapper/source/main.cpp"
+          grep -q 'BOOTSTRAPPER_MAIN_ENTER' "Source Code/bootstrapper/source/main.cpp"
           git -C kstuff-ng submodule status --recursive
           test -f kstuff-ng/module/BearSSL/src/ssl/ssl_engine.c
           test -f kstuff-ng/module/isa-l_crypto/include/isa-l_crypto/aes_xts.h
@@ -168,7 +172,7 @@ jobs:
           cat > dist/BUILD-INFO.txt <<EOF
           etaHEN-NG release candidate
           etaHEN source: $GITHUB_SHA
-          kstuff-ng source: e6688d05f91952cac663ae968c47f701eb826062 (1.01; PID-bound etaHEN startup status handshake)
+          kstuff-ng source: d6d5e5124c3ac702b12861f5da4ebaaa38303787 (1.01; PID-bound etaHEN startup status handshake)
           PS5 Payload SDK: v0.43
           Primary payload: etaHEN.elf (unpacker entrypoint embedding the compressed bootstrapper)
           Startup: exact firmware gate; embedded kstuff-ng only; PID-bound READY handshake; 30-second fail-closed timeout
@@ -220,7 +224,7 @@ jobs:
           cat > dist/RELEASE-NOTES.md <<'EOF'
           ## etaHEN-NG 2.5B-NG2 (experimental)
 
-          - Bundles kstuff-ng 1.01 from the pinned kadorna1/kstuff-ng revision e6688d05f91952cac663ae968c47f701eb826062.
+          - Bundles kstuff-ng 1.01 from the pinned kadorna1/kstuff-ng revision d6d5e5124c3ac702b12861f5da4ebaaa38303787.
           - Verifies the exact etaHEN firmware profile before kernel-facing startup work. The 66-code allowlist is checked in CI against all five userland offset lookup functions.
           - On firmware 3.00 and newer, the bootstrapper loads only its embedded kstuff-ng; it ignores external kstuff overrides and legacy no_kstuff markers.
           - Waits for a READY status written only after kstuff core initialization succeeds. Each status record includes the spawned kstuff PID and firmware code; stale records from previous processes are ignored.
