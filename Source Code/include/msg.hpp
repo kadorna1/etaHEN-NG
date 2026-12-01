@@ -65,6 +65,13 @@ enum DaemonCommands : int {
   //KILL MAIN DAEMOM
   BREW_KILL_DAEMON = 0xDEAD0001,
   BREW_FORCE_KILL_PID = 0xDEADCAFE,
+
+  // Local extension commands already consumed by etaHEN 2.5B ShellUI.
+  // These port-specific wire IDs must be rebuilt together across both daemons.
+  BREW_ADJUST_FAN_SPEED = 0x13600001,
+  BREW_LAUNCH_DUMPER = 0x13600002,
+  BREW_UTIL_GET_GAMES_LIST = 0x13600003,
+  BREW_UTIL_LAUNCH_GAME_BY_BUTTON_ID = 0x13600004,
 };
 
 struct IPCMessage {
