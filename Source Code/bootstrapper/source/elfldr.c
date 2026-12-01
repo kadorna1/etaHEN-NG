@@ -98,6 +98,121 @@ typedef struct elfldr_ctx {
 static const char* SceSpZeroConf = "/system/vsh/app/NPXS40112/eboot.bin";
 
 
+/**
+ * Enable the kernel flags required for ptrace operations.
+ * Mirrors the current ps5-payload-dev/elfldr startup requirements.
+ **/
+static int
+elfldr_enable_debug_mode(void) {
+  uint8_t qa_flags[16];
+  uint32_t sec_flags;
+  uint8_t utok_flags;
+  uint8_t target_id;
+
+  if(kernel_get_targetid(&target_id)) {
+    elfldr_trace("ELFLDR_DEBUG_GET_TARGETID_FAILED", -1, -1, errno);
+    return -1;
+  }
+  if(kernel_get_secflags(&sec_flags)) {
+    elfldr_trace("ELFLDR_DEBUG_GET_SECFLAGS_FAILED", -1, -1, errno);
+    return -1;
+  }
+  if(kernel_get_utokflags(&utok_flags)) {
+    elfldr_trace("ELFLDR_DEBUG_GET_UTOKFLAGS_FAILED", -1, -1, errno);
+    return -1;
+  }
+  if(kernel_get_qaflags(qa_flags)) {
+    elfldr_trace("ELFLDR_DEBUG_GET_QAFLAGS_FAILED", -1, -1, errno);
+    return -1;
+  }
+
+  if(target_id != 0x82 && kernel_set_targetid(0x82)) {
+    elfldr_trace("ELFLDR_DEBUG_SET_TARGETID_FAILED", -1, -1, errno);
+    return -1;
+  }
+  if((utok_flags & 0x01) != 0x01 &&
+     kernel_set_utokflags(utok_flags | 0x01)) {
+    elfldr_trace("ELFLDR_DEBUG_SET_UTOKFLAGS_FAILED", -1, -1, errno);
+    return -1;
+  }
+  if((sec_flags & 0x14) != 0x14 &&
+     kernel_set_secflags(sec_flags | 0x14)) {
+    elfldr_trace("ELFLDR_DEBUG_SET_SECFLAGS_FAILED", -1, -1, errno);
+    return -1;
+  }
+  if((qa_flags[1] & 0x03) != 0x03 || (qa_flags[2] & 0x01) != 0x01) {
+    qa_flags[1] |= 0x03;
+    qa_flags[2] |= 0x01;
+    if(kernel_set_qaflags(qa_flags)) {
+      elfldr_trace("ELFLDR_DEBUG_SET_QAFLAGS_FAILED", -1, -1, errno);
+      return -1;
+    }
+  }
+
+  elfldr_trace("ELFLDR_DEBUG_MODE_READY", -1, 0, 0);
+  return 0;
+}
+
+
+/**
+ * Plant a temporary breakpoint, continue the child until it is hit,
+ * then restore the original instruction.
+ **/
+static int
+elfldr_breakat(pid_t pid, intptr_t brkpoint) {
+  uint8_t int3instr = 0xcc;
+  uint8_t orginstr = 0;
+  int step_result;
+  int wait_status = 0;
+
+  step_result = kernel_mprotect(pid, brkpoint, PAGE_SIZE,
+                                PROT_READ | PROT_WRITE | PROT_EXEC);
+  if(step_result) {
+    elfldr_trace("ELFLDR_BREAKAT_MPROTECT_FAILED", pid,
+                 step_result, errno);
+    return -1;
+  }
+
+  step_result = mdbg_copyout(pid, brkpoint, &orginstr, sizeof(orginstr));
+  if(step_result) {
+    elfldr_trace("ELFLDR_BREAKAT_READ_FAILED", pid,
+                 step_result, errno);
+    return -1;
+  }
+
+  step_result = mdbg_copyin(pid, &int3instr, brkpoint, sizeof(int3instr));
+  if(step_result) {
+    elfldr_trace("ELFLDR_BREAKAT_WRITE_FAILED", pid,
+                 step_result, errno);
+    return -1;
+  }
+
+  step_result = pt_continue(pid, SIGCONT);
+  if(step_result) {
+    elfldr_trace("ELFLDR_BREAKAT_CONTINUE_FAILED", pid,
+                 step_result, errno);
+    return -1;
+  }
+
+  pid_t wait_result = waitpid(pid, &wait_status, 0);
+  if(wait_result == -1) {
+    elfldr_trace("ELFLDR_BREAKAT_WAITPID_FAILED", pid,
+                 wait_result, errno);
+    return -1;
+  }
+
+  step_result = mdbg_copyin(pid, &orginstr, brkpoint, sizeof(orginstr));
+  if(step_result) {
+    elfldr_trace("ELFLDR_BREAKAT_RESTORE_FAILED", pid,
+                 step_result, errno);
+    return -1;
+  }
+
+  elfldr_trace("ELFLDR_BREAKAT_HIT", pid, wait_status, 0);
+  return 0;
+}
+
+
 int sceKernelSpawn(int *pid, int dbg, const char *path, char *root, char** argv);
 
 
@@ -747,6 +862,11 @@ elfldr_spawn(const char* cwd, int stdio, uint8_t* elf, const char* name) {
   pid_t pid = -1;
   char* argv[] = { (char*)"Spawner", NULL };
 
+  if(elfldr_enable_debug_mode()) {
+    elfldr_trace("ELFLDR_DEBUG_MODE_FAILED", -1, -1, errno);
+    return -1;
+  }
+
   int step_result = sceKernelSpawn(&pid, 1, SceSpZeroConf, 0, argv);
   if(step_result) {
     int step_errno = errno;
@@ -761,73 +881,59 @@ elfldr_spawn(const char* cwd, int stdio, uint8_t* elf, const char* name) {
                            : "ELFLDR_CHILD_PRIVILEGES_OK",
                pid, step_result, errno);
 
-  // The proc is now in the STOP state, with the instruction pointer pointing
-  // at the libkernel entry. Let the kernel assign process parameters accessed
-  // via sceKernelGetProcParam()
-  step_result = pt_syscall(pid, 599);
-  if(step_result) {
-    elfldr_trace("ELFLDR_PROCESS_NEEDED_RELOCATE_FAILED", pid,
-                 step_result, errno);
-    puts("sys_dynlib_process_needed_and_relocate failed");
+  // The child is stopped at the libkernel entry. Let libkernel invoke
+  // sys_dynlib_process_needed_and_relocate itself, and stop immediately after
+  // that initialization call has completed.
+  intptr_t libkernel_entry = kernel_dynlib_entry_addr(pid, 1);
+  if(!libkernel_entry) {
+    elfldr_trace("ELFLDR_LIBKERNEL_ENTRY_FAILED", pid, 0, errno);
+    puts("kernel_dynlib_entry_addr(libkernel) failed");
     pt_detach(pid, SIGKILL);
     return -1;
   }
-  elfldr_trace("ELFLDR_PROCESS_NEEDED_RELOCATE_OK", pid, 0, 0);
+  elfldr_trace("ELFLDR_LIBKERNEL_ENTRY_OK", pid,
+               (long)libkernel_entry, 0);
 
-  // Allow libc to allocate arbitrary amount of memory.
+  intptr_t eboot_entry = kernel_dynlib_entry_addr(pid, 0);
+  if(!eboot_entry) {
+    elfldr_trace("ELFLDR_EBOOT_ENTRY_FAILED", pid, 0, errno);
+    puts("kernel_dynlib_entry_addr(eboot) failed");
+    pt_detach(pid, SIGKILL);
+    return -1;
+  }
+  elfldr_trace("ELFLDR_EBOOT_ENTRY_OK", pid, (long)eboot_entry, 0);
+
+  long fw_version = kernel_get_fw_version();
+  off_t need_reloc_offset = 15;
+  off_t main_offset = fw_version < 0x14000000 ? 58 : 63;
+  elfldr_trace("ELFLDR_ENTRY_OFFSETS", pid,
+               ((long)need_reloc_offset << 16) | (long)main_offset,
+               (int)fw_version);
+
+  if(elfldr_breakat(pid, libkernel_entry + need_reloc_offset)) {
+    elfldr_trace("ELFLDR_NEEDED_RELOCATE_BREAK_FAILED", pid,
+                 (long)(libkernel_entry + need_reloc_offset), errno);
+    pt_detach(pid, SIGKILL);
+    return -1;
+  }
+  elfldr_trace("ELFLDR_NEEDED_RELOCATE_BREAK_OK", pid,
+               (long)(libkernel_entry + need_reloc_offset), 0);
+
+  // Allow libc to allocate arbitrary amount of memory after libkernel has
+  // completed dependency processing and relocation.
   step_result = elfldr_set_heap_size(pid, -1);
   elfldr_trace(step_result ? "ELFLDR_HEAP_SETUP_FAILED"
                            : "ELFLDR_HEAP_SETUP_OK",
                pid, step_result, errno);
 
-  //Insert a breakpoint at the eboot entry.
-  brkpoint = kernel_dynlib_entry_addr(pid, 0);
-  if(!brkpoint) {
-    elfldr_trace("ELFLDR_ENTRY_ADDRESS_FAILED", pid, 0, errno);
-    puts("kernel_dynlib_entry_addr failed");
+  // Stop just before eboot invokes main(), then replace the process image.
+  brkpoint = eboot_entry + main_offset;
+  if(elfldr_breakat(pid, brkpoint)) {
+    elfldr_trace("ELFLDR_MAIN_BREAK_FAILED", pid, (long)brkpoint, errno);
     pt_detach(pid, SIGKILL);
     return -1;
   }
-  elfldr_trace("ELFLDR_ENTRY_ADDRESS_OK", pid, (long)brkpoint, 0);
-  brkpoint += 58;// offset to invocation of main()
-  step_result = mdbg_copyout(pid, brkpoint, &orginstr, sizeof(orginstr));
-  if(step_result) {
-    elfldr_trace("ELFLDR_BREAKPOINT_READ_FAILED", pid, step_result, errno);
-    perror("mdbg_copyout");
-    pt_detach(pid, SIGKILL);
-    return -1;
-  }
-  step_result = mdbg_copyin(pid, &int3instr, brkpoint, sizeof(int3instr));
-  if(step_result) {
-    elfldr_trace("ELFLDR_BREAKPOINT_WRITE_FAILED", pid, step_result, errno);
-    perror("mdbg_copyin");
-    pt_detach(pid, SIGKILL);
-    return -1;
-  }
-
-  // Continue execution until we hit the breakpoint, then remove it.
-  step_result = pt_continue(pid, SIGCONT);
-  if(step_result) {
-    elfldr_trace("ELFLDR_CONTINUE_FAILED", pid, step_result, errno);
-    perror("pt_continue");
-    pt_detach(pid, SIGKILL);
-    return -1;
-  }
-  int wait_status = 0;
-  pid_t wait_result = waitpid(pid, &wait_status, 0);
-  if(wait_result == -1) {
-    elfldr_trace("ELFLDR_WAITPID_FAILED", pid, wait_result, errno);
-    perror("waitpid");
-    pt_detach(pid, SIGKILL);
-    return -1;
-  }
-  elfldr_trace("ELFLDR_WAITPID_RETURNED", pid, wait_status, 0);
-  if(mdbg_copyin(pid, &orginstr, brkpoint, sizeof(orginstr))) {
-    elfldr_trace("ELFLDR_BREAKPOINT_RESTORE_FAILED", pid, -1, errno);
-    perror("mdbg_copyin");
-    pt_detach(pid, SIGKILL);
-    return -1;
-  }
+  elfldr_trace("ELFLDR_MAIN_BREAK_OK", pid, (long)brkpoint, 0);
 
 
   elfldr_set_procname(pid, name);
