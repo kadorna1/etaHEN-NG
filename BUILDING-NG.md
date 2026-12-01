@@ -23,6 +23,24 @@ The added userland profiles are sourced from the published
 Some profiles in that source are marked supported-profile-not-hardware-confirmed;
 a passing build is not console validation.
 
+## SELF decryption pager-table coverage
+
+The SELF decryption path also needs a per-firmware pager-table RVA in
+`libSelfDecryptor/source/selfpager.c`. That table now covers:
+
+- 10.20, 10.40 and 10.60: `0xDE04F0`.
+- 11.00 and 11.20: `0xDF1940`.
+- 11.40 and 11.60: `0xDF1960`.
+- 12.00, 12.02, 12.20, 12.40, 12.60 and 12.70: `0xDF2860`.
+- 13.00 and 13.20: `0xE038D0`.
+- 13.40, 13.42 and 13.60: `0xE03910`.
+
+These pager-table RVAs are taken from
+[ps5-payload-dev/ftpsrv `self-prospero.c`](https://github.com/ps5-payload-dev/ftpsrv/blob/master/self-prospero.c).
+11.40's pager-table location is known, but 11.40 remains outside this etaHEN
+profile's supported set because the profile source has no matching Relapse
+entry; a pager-table mapping alone is not enough to claim end-to-end support.
+
 ## Reproducing the build
 
 The GitHub Actions workflow pins:
