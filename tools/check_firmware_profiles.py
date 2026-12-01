@@ -157,7 +157,7 @@ def main() -> None:
         fail("forked ELF loader compatibility API does not use the new launcher")
     if "pt_breakat(pid, libkernel_entry + need_reloc_offset)" not in elfldr_impl:
         fail("ELF loader does not defer dependency relocation to libkernel")
-    if "int\\nelfldr_enable_debug_mode(void)" not in elfldr_impl:
+    if "elfldr_enable_debug_mode(void)" not in elfldr_impl:
         fail("ELF loader does not expose shared debug-mode initialization")
     if "pt_syscall(pid, 599)" in elfldr_impl:
         fail("legacy manual process relocation syscall is still present")
