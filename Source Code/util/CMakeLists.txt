@@ -82,7 +82,8 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
     SceHttp2 
     SceSsl 
     z 
-    curl 
+    curl
+    wolfssl      # libcurl.a was built with the WolfSSL TLS backend
     SelfDecryptor
     minizip 
     microhttpd
