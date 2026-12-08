@@ -422,6 +422,10 @@ static void cleanup(void);
 
   #define ETAHEN_KSTUFF_STATUS_PATH "/data/etaHEN/kstuff.status"
 
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0x20000
+#endif
+
 static uint8_t* get_embedded_kstuff_address() {
     if (kstuff_size < 4 || !is_elf_header(kstuff_start)) {
         return nullptr;
@@ -429,7 +433,55 @@ static uint8_t* get_embedded_kstuff_address() {
     return kstuff_start;
 }
 
-static bool wait_for_embedded_kstuff(pid_t kstuff_pid, uint32_t expected_fw_code) {
+static bool kstuff_mprotect_available() {
+    char probe[100];
+    memset(probe, 0, sizeof(probe));
+    return sceKernelMprotect(probe, sizeof(probe), 0x7) == 0;
+}
+
+/* Match OnionHEN's first-hop loading path: send the embedded ELF to the
+ * already-running ps5-payload-dev elfldr on localhost:9021. This avoids
+ * etaHEN's local sceKernelSpawn/ptrace ELF preparation path, which fails on
+ * the 13.60 test console. */
+static bool send_embedded_kstuff_to_elfldr(const uint8_t* elf, size_t size) {
+    if (!elf || size < 4) {
+        errno = EINVAL;
+        return false;
+    }
+
+    const int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) {
+        klog_printf("kstuff-ng: cannot create loader socket (errno=%d)\\n", errno);
+        return false;
+    }
+
+    struct sockaddr_in addr = {};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(9021);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) < 0) {
+        klog_printf("kstuff-ng: cannot connect to local elfldr:9021 (errno=%d)\\n", errno);
+        close(fd);
+        return false;
+    }
+
+    size_t sent = 0;
+    while (sent < size) {
+        const ssize_t count = send(fd, elf + sent, size - sent, MSG_NOSIGNAL);
+        if (count <= 0) {
+            klog_printf("kstuff-ng: elfldr:9021 send failed after %zu/%zu bytes (errno=%d)\\n",
+                        sent, size, errno);
+            close(fd);
+            return false;
+        }
+        sent += static_cast<size_t>(count);
+    }
+    close(fd);
+    klog_printf("kstuff-ng: sent %zu embedded bytes to elfldr:9021\\n", sent);
+    return true;
+}
+
+static bool wait_for_embedded_kstuff(uint32_t expected_fw_code) {
     constexpr int max_attempts = 300; // 30 seconds, polled every 100 ms
     for (int attempt = 0; attempt < max_attempts; ++attempt) {
         char status[128] = {};
@@ -446,7 +498,7 @@ static bool wait_for_embedded_kstuff(pid_t kstuff_pid, uint32_t expected_fw_code
                     long status_pid = -1;
                     if (sscanf(status, "%31s %x %ld", state,
                                &loaded_fw_code, &status_pid) == 3 &&
-                        status_pid == (long)kstuff_pid) {
+                        status_pid > 1) {
                         if (strncmp(state, "ERROR_", 6) == 0) {
                             notify("Bundled kstuff-ng initialization failed: %s", status);
                             return false;
@@ -456,19 +508,19 @@ static bool wait_for_embedded_kstuff(pid_t kstuff_pid, uint32_t expected_fw_code
                                    expected_fw_code, loaded_fw_code);
                             return false;
                         }
-                        if (strcmp(state, "READY") == 0)
-                            return true;
+                        if (strcmp(state, "READY") == 0) {
+                            if (kill((pid_t)status_pid, 0) == 0 &&
+                                kstuff_mprotect_available())
+                                return true;
+                            klog_puts("kstuff-ng READY status seen; waiting for live process and mprotect capability.");
+                        }
                         // STARTING is expected. Unknown states remain pending.
                     }
-                    // A record from another PID is stale and ignored.
+                    // A record without a valid process ID is ignored.
                 }
             }
         }
 
-        if (kill(kstuff_pid, 0) < 0 && errno == ESRCH) {
-            notify("Bundled kstuff-ng exited before reporting ready.");
-            return false;
-        }
         usleep(100000);
     }
 
@@ -1221,15 +1273,20 @@ int main(void) {
           return -1;
       }
 
-      notify("Starting bundled kstuff-ng for firmware 0x%04X...", fw_code);
-      pid_t kstuff_pid = elfldr_spawn("/", STDOUT_FILENO, kstuff_address, "kstuff");
-      if (kstuff_pid <= 0) {
-          notify("Unable to spawn bundled kstuff-ng (result %d).", (int)kstuff_pid);
-          klog_printf("elfldr_spawn(kstuff-ng) failed: %d\\n", (int)kstuff_pid);
+      if (kstuff_mprotect_available()) {
+          notify("A kstuff instance is already active. Reboot before loading etaHEN-NG.");
+          klog_puts("A kstuff instance is already active; refusing to load another copy.");
           return -1;
       }
 
-      if (!wait_for_embedded_kstuff(kstuff_pid, fw_code)) {
+      notify("Starting bundled kstuff-ng for firmware 0x%04X...", fw_code);
+      if (!send_embedded_kstuff_to_elfldr(kstuff_address, kstuff_size)) {
+          notify("Unable to send bundled kstuff-ng to elfldr on port 9021.");
+          klog_printf("Sending embedded kstuff-ng through elfldr:9021 failed (errno=%d)\\n", errno);
+          return -1;
+      }
+
+      if (!wait_for_embedded_kstuff(fw_code)) {
           klog_puts("kstuff-ng did not reach READY; etaHEN services will not be started.");
           return -1;
       }

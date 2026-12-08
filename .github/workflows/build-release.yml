@@ -168,10 +168,10 @@ jobs:
           cat > dist/BUILD-INFO.txt <<EOF
           etaHEN-NG release candidate
           etaHEN source: $GITHUB_SHA
-          kstuff-ng source: 81264f45cf0fe1cb920710e143f39dd968db46ea (EchoStretch upstream v1.04; etaHEN PID-bound readiness patch)
+          kstuff-ng source: 81264f45cf0fe1cb920710e143f39dd968db46ea (EchoStretch upstream v1.04; etaHEN readiness and firmware security-flag patches)
           PS5 Payload SDK: v0.43
           Primary payload: etaHEN.elf (unpacker entrypoint embedding the compressed bootstrapper)
-          Startup: exact firmware gate; embedded kstuff-ng only; PID-bound READY handshake; 30-second fail-closed timeout
+          Startup: exact firmware gate; embedded kstuff-ng sent through first-hop elfldr:9021; live-PID READY plus mprotect capability check
           Internal component: etaHEN-NG-bootstrapper.elf.lzma
           Build target: PS5 13.60 SDK headers; runtime offsets are firmware-selected
           kstuff FPKG policy: standard upstream default, 14.x optional profiles disabled
@@ -220,10 +220,10 @@ jobs:
           cat > dist/RELEASE-NOTES.md <<'EOF'
           ## etaHEN-NG 2.5B-NG3 (experimental)
 
-          - Bundles kstuff-ng v1.04 from EchoStretch upstream commit 81264f45cf0fe1cb920710e143f39dd968db46ea, with etaHEN's PID-bound readiness patch applied at build time.
+          - Bundles kstuff-ng v1.04 from EchoStretch upstream commit 81264f45cf0fe1cb920710e143f39dd968db46ea, with etaHEN's readiness and firmware security-flag patches applied at build time.
           - Verifies the exact etaHEN firmware profile before kernel-facing startup work. The 66-code allowlist is checked in CI against all five userland offset lookup functions.
           - On firmware 3.00 and newer, the bootstrapper loads only its embedded kstuff-ng; it ignores external kstuff overrides and legacy no_kstuff markers.
-          - Waits for a READY status written only after kstuff core initialization succeeds. Each status record includes the spawned kstuff PID and firmware code; stale records from previous processes are ignored.
+          - Sends embedded kstuff-ng through the first-hop elfldr at localhost:9021, then waits for a live-PID READY status, matching firmware code, and the kstuff mprotect capability probe.
           - Stops before launching etaHEN services if kstuff reports an error, exits, reports a different firmware, or fails to become ready within 30 seconds. An already-active kstuff instance is a hard conflict; do not preload another kstuff payload.
           - Optional FPKG/resume setup failures disable optional FPKG support for the session but do not prevent independent kstuff core initialization.
           - The bundled kstuff-ng kernel-offset dispatcher contains 72 firmware tables spanning 1.00 through 14.23. This does not imply full etaHEN userland or feature support on every firmware in that range.

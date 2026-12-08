@@ -51,8 +51,6 @@ def main() -> None:
     bootstrap = read(eta_root / "bootstrapper/source/main.cpp")
     kstuff_offsets = read(kstuff_root / "src/core/offsets.c")
     kstuff_main = read(kstuff_root / "src/main.c")
-    elfldr_header = read(eta_root / "bootstrapper/include/elfldr.h")
-    elfldr_impl = read(eta_root / "libelfldr/src/elfldr.c")
     kstuff_table = kstuff_root / "src/core/offsets/13_60.h"
 
     constants = {
@@ -127,29 +125,32 @@ def main() -> None:
     )
     if not eta_status or not kstuff_status or eta_status.group(1) != kstuff_status.group(1):
         fail("etaHEN and kstuff status-file paths do not match")
-    if 'status_pid == (long)kstuff_pid' not in bootstrap:
-        fail("etaHEN does not bind readiness to the spawned kstuff PID")
     if 'sscanf(status, "%31s %x %ld"' not in bootstrap:
         fail("etaHEN status parser does not validate state, firmware and PID")
+    if 'kill((pid_t)status_pid, 0) == 0' not in bootstrap:
+        fail("etaHEN does not require the reported kstuff process to remain alive")
+    if 'sceKernelMprotect(probe, sizeof(probe), 0x7) == 0' not in bootstrap:
+        fail("etaHEN does not verify kstuff's mprotect capability")
     if 'snprintf(status, sizeof(status), "%s 0x%04x %ld\\n"' not in kstuff_main:
         fail("kstuff status writer does not emit firmware, PID and a newline")
     if 'write_startup_status("READY"' not in kstuff_main:
         fail("kstuff does not emit a READY state")
-    if "if (kstuff_pid <= 0)" not in bootstrap:
-        fail("etaHEN does not reject failed kstuff spawns")
-    if "if (!wait_for_embedded_kstuff(kstuff_pid, fw_code))" not in bootstrap:
+    send_kstuff = "if (!send_embedded_kstuff_to_elfldr(kstuff_address, kstuff_size))"
+    if send_kstuff not in bootstrap:
+        fail("etaHEN does not send its embedded kstuff through elfldr:9021")
+    if "if (!wait_for_embedded_kstuff(fw_code))" not in bootstrap:
         fail("etaHEN does not fail closed when kstuff readiness fails")
     if "if (unlink(ETAHEN_KSTUFF_STATUS_PATH) < 0 && errno != ENOENT)" not in bootstrap:
         fail("etaHEN does not fail closed when stale status cannot be removed")
     if 'mkdir("/data/etaHEN", 0777);' not in bootstrap:
         fail("bootstrapper does not create the status-file parent directory")
-    if "pid_t elfldr_spawn(" not in elfldr_header or "return pid;" not in braced_body(
-        elfldr_impl, "elfldr_spawn(", "elfldr_spawn"
-    ):
-        fail("elfldr_spawn no longer provides the child PID required by the handshake")
-    readiness_wait = bootstrap.find('if (!wait_for_embedded_kstuff(kstuff_pid, fw_code))')
+    if "htons(9021)" not in bootstrap or "INADDR_LOOPBACK" not in bootstrap:
+        fail("etaHEN does not target the local first-hop elfldr listener")
+    readiness_wait = bootstrap.find("if (!wait_for_embedded_kstuff(fw_code))")
+    send_pos = bootstrap.find(send_kstuff)
     utility_start = bootstrap.find('klog_printf("Starting Utility etaHEN services')
-    if readiness_wait < 0 or utility_start < 0 or readiness_wait > utility_start:
+    if (send_pos < 0 or readiness_wait < send_pos or utility_start < 0 or
+            readiness_wait > utility_start):
         fail("etaHEN services are launched before kstuff readiness is verified")
     core_init = kstuff_main.find("int rv = core_main(")
     ready_write = kstuff_main.find('write_startup_status("READY"')
@@ -161,7 +162,7 @@ def main() -> None:
         "Firmware profiles OK: "
         f"{len(reference)} etaHEN profiles match all five offset tables; "
         f"kstuff contains {len(kstuff_profiles)} dispatch cases; "
-        "13.60 and PID-bound startup handshake verified."
+        "13.60 and first-hop kstuff startup checks verified."
     )
 
 

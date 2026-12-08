@@ -11,8 +11,8 @@ unpacker target and bundles upstream kstuff-ng v1.04 from:
 
 The release remains experimental until tested on physical PS5 hardware. The
 workflow applies `tools/patch_kstuff_ng.py` to the clean upstream checkout to
-add etaHEN's PID-bound startup readiness protocol, then runs firmware
-consistency checks before compiling.
+add etaHEN's startup readiness protocol and firmware-specific security-flag
+copy path, then runs firmware consistency checks before compiling.
 
 ## Firmware detection and offset selection
 
@@ -46,10 +46,11 @@ support.
 
 ## Bundled kstuff-ng startup sequence
 
-On firmware 3.00 and newer, the bootstrapper always uses its embedded
-kstuff-ng ELF. It does not load `/data/etaHEN/kstuff.elf`, and legacy
+On firmware 3.00 and newer, the bootstrapper sends its embedded kstuff-ng ELF
+to the already-running first-hop elfldr at `127.0.0.1:9021`, following
+OnionHEN's loading path. It does not load `/data/etaHEN/kstuff.elf`, and legacy
 `no_kstuff` marker files are ignored. Do not load an independent kstuff
-payload before etaHEN-NG; an existing kstuff instance is treated as a hard
+payload before etaHEN-NG; an active kstuff capability is treated as a hard
 conflict and etaHEN services are not started.
 
 kstuff-ng performs its own R0GDB firmware detection and dispatches the
@@ -59,12 +60,17 @@ to `/data/etaHEN/kstuff.status`:
 
 `READY <firmware-code> <process-id>`
 
-The bootstrapper accepts that record only when the PID matches the child it
-just spawned and the firmware code matches its own detection. Old status
-records from earlier payload processes cannot satisfy the handshake. The
-bootstrapper waits up to 30 seconds; an explicit error, process exit,
-firmware mismatch, status-file failure or timeout stops startup before the
-utility and main etaHEN services are launched.
+Before loading, the bootstrapper removes the old status file. It accepts a new
+`READY` record only when its PID is still live, the firmware code matches
+etaHEN's detection, and OnionHEN's `mprotect` capability probe succeeds. Old
+status records cannot satisfy the handshake. The bootstrapper waits up to 30
+seconds; an explicit error, firmware mismatch, failed capability probe,
+status-file failure or timeout stops startup before the utility and main
+etaHEN services are launched.
+
+The kstuff-ng build patch uses `kernel_copyin` for security-flag writes below
+firmware 7.00 and `kernel_iommu_copyin` from 7.00 onward. Firmware 13.60 uses
+the latter path.
 
 Optional FPKG/resume setup failures disable the optional FPKG feature for that
 session without preventing the independent kstuff core from initializing. A
