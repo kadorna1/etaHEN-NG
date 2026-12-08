@@ -27,6 +27,7 @@ along with this program; see the file COPYING. If not, see
 #include <sys/mman.h>
 
 #include <ps5/kernel.h>
+#include <ps5/klog.h>
 
 #include "pt.h"
 
@@ -39,28 +40,48 @@ sys_ptrace(int request, pid_t pid, caddr_t addr, int data) {
   uint8_t caps[16];
   uint64_t authid;
   int ret;
+  int syscall_errno = 0;
 
   if(!(authid=kernel_get_ucred_authid(mypid))) {
+    klog_printf("sys_ptrace: get authid failed (request=%d pid=%d errno=%d)\n",
+                request, pid, errno);
     return -1;
   }
   if(kernel_get_ucred_caps(mypid, caps)) {
+    klog_printf("sys_ptrace: get caps failed (request=%d pid=%d errno=%d)\n",
+                request, pid, errno);
     return -1;
   }
 
   if(kernel_set_ucred_authid(mypid, 0x4800000000010003l)) {
+    klog_printf("sys_ptrace: set authid failed (request=%d pid=%d errno=%d)\n",
+                request, pid, errno);
     return -1;
   }
   if(kernel_set_ucred_caps(mypid, privcaps)) {
+    klog_printf("sys_ptrace: set caps failed (request=%d pid=%d errno=%d)\n",
+                request, pid, errno);
     return -1;
   }
 
   ret = (int)syscall(SYS_ptrace, request, pid, addr, data);
+  if(ret == -1) {
+    syscall_errno = errno;
+  }
 
   if(kernel_set_ucred_authid(mypid, authid)) {
+    klog_printf("sys_ptrace: restore authid failed (request=%d pid=%d ptrace_rc=%d errno=%d)\n",
+                request, pid, ret, errno);
     return -1;
   }
   if(kernel_set_ucred_caps(mypid, caps)) {
+    klog_printf("sys_ptrace: restore caps failed (request=%d pid=%d ptrace_rc=%d errno=%d)\n",
+                request, pid, ret, errno);
     return -1;
+  }
+  if(ret == -1) {
+    klog_printf("sys_ptrace: request failed (request=%d pid=%d addr=%p data=%d errno=%d)\n",
+                request, pid, addr, data, syscall_errno);
   }
 
   return ret;
@@ -176,11 +197,26 @@ pt_await_exec(pid_t pid) {
 
 int
 pt_step(int pid) {
-  if(sys_ptrace(PT_STEP, pid, (caddr_t)1, 0)) {
+  int rc;
+  int status = 0;
+  pid_t waited;
+
+  if((rc = sys_ptrace(PT_STEP, pid, (caddr_t)1, 0))) {
+    klog_printf("pt_step: PT_STEP failed (pid=%d rc=%d errno=%d)\n", pid, rc, errno);
     return -1;
   }
 
-  if(waitpid(pid, 0, 0) < 0) {
+  waited = waitpid(pid, &status, 0);
+  if(waited < 0) {
+    klog_printf("pt_step: waitpid failed (pid=%d errno=%d)\n", pid, errno);
+    return -1;
+  }
+  if(!WIFSTOPPED(status)) {
+    klog_printf("pt_step: child did not stop after PT_STEP (pid=%d waited=%d status=0x%x exited=%d exit_status=%d signaled=%d signal=%d)\n",
+                pid, waited, status, WIFEXITED(status),
+                WIFEXITED(status) ? WEXITSTATUS(status) : -1,
+                WIFSIGNALED(status),
+                WIFSIGNALED(status) ? WTERMSIG(status) : -1);
     return -1;
   }
 
@@ -267,14 +303,24 @@ pt_syscall(pid_t pid, int sysno, ...) {
   struct reg jmp_reg;
   struct reg bak_reg;
   va_list ap;
+  unsigned int step_count = 0;
+  int trace = (sysno == 599);
 
   if(!addr) {
+    if(trace) {
+      klog_printf("pt_syscall: syscall stub resolution failed (pid=%d sysno=%d errno=%d)\n",
+                  pid, sysno, errno);
+    }
     return -1;
   } else {
     addr += 0xa;
   }
 
   if(pt_getregs(pid, &bak_reg)) {
+    if(trace) {
+      klog_printf("pt_syscall: initial PT_GETREGS failed (pid=%d sysno=%d errno=%d)\n",
+                  pid, sysno, errno);
+    }
     return -1;
   }
 
@@ -292,22 +338,45 @@ pt_syscall(pid_t pid, int sysno, ...) {
   va_end(ap);
 
   if(pt_setregs(pid, &jmp_reg)) {
+    if(trace) {
+      klog_printf("pt_syscall: initial PT_SETREGS failed (pid=%d sysno=%d addr=%p errno=%d)\n",
+                  pid, sysno, (void*)addr, errno);
+    }
     return -1;
   }
 
   // single step until the function returns
   while(jmp_reg.r_rsp <= bak_reg.r_rsp) {
     if(pt_step(pid)) {
+      if(trace) {
+        klog_printf("pt_syscall: PT_STEP loop failed (pid=%d sysno=%d step=%u rip=%p rsp=%p errno=%d)\n",
+                    pid, sysno, step_count, (void*)jmp_reg.r_rip,
+                    (void*)jmp_reg.r_rsp, errno);
+      }
       return -1;
     }
+    step_count++;
     if(pt_getregs(pid, &jmp_reg)) {
+      if(trace) {
+        klog_printf("pt_syscall: loop PT_GETREGS failed (pid=%d sysno=%d step=%u errno=%d)\n",
+                    pid, sysno, step_count, errno);
+      }
       return -1;
     }
   }
 
   // restore registers
   if(pt_setregs(pid, &bak_reg)) {
+    if(trace) {
+      klog_printf("pt_syscall: restoring PT_SETREGS failed (pid=%d sysno=%d steps=%u errno=%d)\n",
+                  pid, sysno, step_count, errno);
+    }
     return -1;
+  }
+
+  if(trace) {
+    klog_printf("pt_syscall: syscall step completed (pid=%d sysno=%d steps=%u result=%ld)\n",
+                pid, sysno, step_count, (long)jmp_reg.r_rax);
   }
 
   return jmp_reg.r_rax;
