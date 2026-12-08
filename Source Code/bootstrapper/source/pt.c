@@ -91,12 +91,44 @@ sys_ptrace(int request, pid_t pid, caddr_t addr, int data) {
 intptr_t
 pt_resolve(pid_t pid, const char* nid) {
   intptr_t addr;
+  unsigned int libkernel_handle = 0;
+  unsigned int libkernel_sys_handle = 0;
+  int libkernel_rc;
+  int libkernel_sys_rc;
+  int libkernel_errno = 0;
+  int libkernel_sys_errno = 0;
 
   if((addr=kernel_dynlib_resolve(pid, 0x1, nid))) {
     return addr;
   }
+  if((addr=kernel_dynlib_resolve(pid, 0x2001, nid))) {
+    return addr;
+  }
 
-  return kernel_dynlib_resolve(pid, 0x2001, nid);
+  libkernel_rc = kernel_dynlib_handle(pid, "libkernel.sprx", &libkernel_handle);
+  if(libkernel_rc) {
+    libkernel_errno = errno;
+  } else if(libkernel_handle != 0x1 &&
+            (addr=kernel_dynlib_resolve(pid, libkernel_handle, nid))) {
+    return addr;
+  }
+
+  libkernel_sys_rc = kernel_dynlib_handle(pid, "libkernel_sys.sprx",
+                                           &libkernel_sys_handle);
+  if(libkernel_sys_rc) {
+    libkernel_sys_errno = errno;
+  } else if(libkernel_sys_handle != 0x2001 &&
+            (addr=kernel_dynlib_resolve(pid, libkernel_sys_handle, nid))) {
+    return addr;
+  }
+
+  if(strcmp(nid, "HoLVWNanBBc") == 0) {
+    klog_printf("pt_resolve: syscall NID unresolved (pid=%d libkernel_rc=%d handle=0x%x errno=%d libkernel_sys_rc=%d handle=0x%x errno=%d)\n",
+                pid, libkernel_rc, libkernel_handle, libkernel_errno,
+                libkernel_sys_rc, libkernel_sys_handle, libkernel_sys_errno);
+  }
+
+  return 0;
 }
 
 
