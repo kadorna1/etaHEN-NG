@@ -423,7 +423,6 @@ elfldr_raise_privileges(pid_t pid) {
  **/
 static int
 elfldr_prepare_exec(pid_t pid, uint8_t *elf) {
-  uint8_t call_rax[] = {0xff, 0xd0};
   intptr_t entry;
   intptr_t args;
   struct reg r;
@@ -443,12 +442,14 @@ elfldr_prepare_exec(pid_t pid, uint8_t *elf) {
     return -1;
   }
 
-  if(kernel_proc_copyin(pid, call_rax, r.r_rip, sizeof(call_rax))) {
-    perror("kernel_proc_copyin");
+  /* Return into the loaded ELF without patching the target's code page. */
+  if(kernel_proc_setlong(pid, r.r_rsp - 8, r.r_rip)) {
+    perror("kernel_proc_setlong");
     return -1;
   }
 
-  r.r_rax = entry;
+  r.r_rsp -= 8;
+  r.r_rip = entry;
   r.r_rdi = args;
 
   if(pt_setregs(pid, &r)) {
@@ -743,7 +744,8 @@ elfldr_spawn(const char* cwd, int stdio, uint8_t* elf, const char* name) {
     pt_detach(pid, SIGKILL);
     return -1;
   }
-  brkpoint += 58;// offset to invocation of main()
+  /* OnionHEN/elfldr uses a different eboot main offset from firmware 14.00. */
+  brkpoint += kernel_get_fw_version() < 0x14000000 ? 58 : 63;
   // The entry page is executable-only at startup; allow the temporary trap.
   if((rc = kernel_mprotect(pid, brkpoint, PAGE_SIZE,
                            PROT_READ | PROT_WRITE | PROT_EXEC))) {
@@ -855,9 +857,14 @@ elfldr_spawn(const char* cwd, int stdio, uint8_t* elf, const char* name) {
     klog_printf("elfldr_spawn: elfldr_set_procname failed (pid=%d rc=%d errno=%d)\n",
                 pid, rc, errno);
   }
-  if((rc = elfldr_set_cwd(pid, "/"))) {
-    klog_printf("elfldr_spawn: elfldr_set_cwd failed (pid=%d rc=%d errno=%d)\n",
-                pid, rc, errno);
+  /* All current etaHEN callers request "/". OnionHEN's loader skips this
+   * remote syscall, and it is the first failing operation in the 13.60 log.
+   * Preserve support for explicit non-root working directories. */
+  if(cwd && cwd[0] && strcmp(cwd, "/") != 0) {
+    if((rc = elfldr_set_cwd(pid, cwd))) {
+      klog_printf("elfldr_spawn: elfldr_set_cwd failed (pid=%d rc=%d errno=%d)\n",
+                  pid, rc, errno);
+    }
   }
   if((rc = elfldr_set_stdio(pid, stdio))) {
     klog_printf("elfldr_spawn: elfldr_set_stdio failed (pid=%d rc=%d errno=%d)\n",

@@ -25,6 +25,7 @@ along with this program; see the file COPYING. If not, see
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <sys/mman.h>
+#include <sys/user.h>
 
 #include <ps5/kernel.h>
 #include <ps5/klog.h>
@@ -317,18 +318,47 @@ pt_setregs(pid_t pid, const struct reg *r) {
 }
 
 
+static int
+pt_getfpregs(pid_t pid, struct fpreg *r) {
+  return sys_ptrace(PT_GETFPREGS, pid, (caddr_t)r, 0);
+}
+
+
+static int
+pt_setfpregs(pid_t pid, const struct fpreg *r) {
+  return sys_ptrace(PT_SETFPREGS, pid, (caddr_t)r, 0);
+}
+
+
+/*
+ * Enter remote functions on a private, ABI-aligned stack window. Keeping the
+ * call below the interrupted RSP avoids clobbering its 128-byte red zone and
+ * leaves the original register frame intact for restoration.
+ */
+static uintptr_t
+pt_private_entry_rsp(uintptr_t interrupted_rsp) {
+  return (interrupted_rsp & ~(uintptr_t)0xf) - (uintptr_t)0x108;
+}
+
+
 static long
 pt_call(pid_t pid, intptr_t addr, ...) {
   struct reg jmp_reg;
   struct reg bak_reg;
+  struct fpreg bak_fpreg;
+  int have_fpreg;
+  uintptr_t entry_rsp;
   va_list ap;
 
   if(pt_getregs(pid, &bak_reg)) {
     return -1;
   }
+  have_fpreg = (pt_getfpregs(pid, &bak_fpreg) == 0);
 
   memcpy(&jmp_reg, &bak_reg, sizeof(jmp_reg));
   jmp_reg.r_rip = addr;
+  entry_rsp = pt_private_entry_rsp((uintptr_t)bak_reg.r_rsp);
+  jmp_reg.r_rsp = entry_rsp;
 
   va_start(ap, addr);
   jmp_reg.r_rdi = va_arg(ap, int64_t);
@@ -344,7 +374,7 @@ pt_call(pid_t pid, intptr_t addr, ...) {
   }
 
   // single step until the function returns
-  while(jmp_reg.r_rsp <= bak_reg.r_rsp) {
+  while((uintptr_t)jmp_reg.r_rsp <= entry_rsp) {
     if(pt_step(pid)) {
       return -1;
     }
@@ -353,7 +383,10 @@ pt_call(pid_t pid, intptr_t addr, ...) {
     }
   }
 
-  // restore registers
+  // Restore registers, including floating-point and SIMD state.
+  if(have_fpreg) {
+    (void)pt_setfpregs(pid, &bak_fpreg);
+  }
   if(pt_setregs(pid, &bak_reg)) {
     return -1;
   }
@@ -367,6 +400,9 @@ pt_syscall(pid_t pid, int sysno, ...) {
   intptr_t addr = pt_resolve(pid, "HoLVWNanBBc");
   struct reg jmp_reg;
   struct reg bak_reg;
+  struct fpreg bak_fpreg;
+  int have_fpreg;
+  uintptr_t entry_rsp;
   va_list ap;
   unsigned int step_count = 0;
   int trace = (sysno == 599);
@@ -388,10 +424,13 @@ pt_syscall(pid_t pid, int sysno, ...) {
     }
     return -1;
   }
+  have_fpreg = (pt_getfpregs(pid, &bak_fpreg) == 0);
 
   memcpy(&jmp_reg, &bak_reg, sizeof(jmp_reg));
   jmp_reg.r_rip = addr;
   jmp_reg.r_rax = sysno;
+  entry_rsp = pt_private_entry_rsp((uintptr_t)bak_reg.r_rsp);
+  jmp_reg.r_rsp = entry_rsp;
 
   va_start(ap, sysno);
   jmp_reg.r_rdi = va_arg(ap, int64_t);
@@ -411,7 +450,7 @@ pt_syscall(pid_t pid, int sysno, ...) {
   }
 
   // single step until the function returns
-  while(jmp_reg.r_rsp <= bak_reg.r_rsp) {
+  while((uintptr_t)jmp_reg.r_rsp <= entry_rsp) {
     if(pt_step(pid)) {
       if(trace) {
         klog_printf("pt_syscall: PT_STEP loop failed (pid=%d sysno=%d step=%u rip=%p rsp=%p errno=%d)\n",
@@ -430,7 +469,10 @@ pt_syscall(pid_t pid, int sysno, ...) {
     }
   }
 
-  // restore registers
+  // Restore registers, including floating-point and SIMD state.
+  if(have_fpreg) {
+    (void)pt_setfpregs(pid, &bak_fpreg);
+  }
   if(pt_setregs(pid, &bak_reg)) {
     if(trace) {
       klog_printf("pt_syscall: restoring PT_SETREGS failed (pid=%d sysno=%d steps=%u errno=%d)\n",
