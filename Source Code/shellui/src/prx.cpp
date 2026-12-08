@@ -466,17 +466,32 @@ void OnRender_Hook(MonoObject* instance)
             Set_Property(mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label"), ram_value, "Text", mono_string_new(Root_Domain, RAM_STR));
 		}
         if (global_conf.overlay_fps) {
-            // Each style has its own publisher and sample file. etaHEN's
-            // injected FPS payload cannot be observed through ShellUI's read().
+            // etaHEN's injected flip hook provides the preferred feed for
+            // supported PS4 BC titles. PS5-native games have no etaHEN feed,
+            // so etaHEN visual style falls back to the native sampler.
             std::string current_fps = "--";
             OnionFpsSample sample{};
             const bool eta_style = global_conf.overlay_fps_style == 1;
-            const char *sample_path = eta_style ? ETA_SYSTEM_TMP_FPS_SAMPLE
-                                                : ONION_SYSTEM_TMP_FPS_SAMPLE;
-            const int sample_status = eta_style
-                                          ? etahen_fps_read(&sample)
+            int sample_status = eta_style ? etahen_fps_read(&sample)
                                           : onion_fps_read(&sample);
-            if (sample_status == ONION_FPS_READ_OK && sample.fps >= 1.0f) {
+            int native_status = ONION_FPS_READ_INVALID;
+            bool used_native_fallback = false;
+            bool sample_available = sample_status == ONION_FPS_READ_OK &&
+                                    sample.fps >= 1.0f;
+            if (eta_style && !sample_available) {
+                OnionFpsSample native_sample{};
+                native_status = onion_fps_read(&native_sample);
+                const bool is_native_counter =
+                    (native_sample.source & ONION_FPS_SRC_BC) == 0;
+                if (native_status == ONION_FPS_READ_OK &&
+                    native_sample.fps >= 1.0f && is_native_counter) {
+                    sample = native_sample;
+                    sample_status = ONION_FPS_READ_OK;
+                    sample_available = true;
+                    used_native_fallback = true;
+                }
+            }
+            if (sample_available) {
                 char formatted[16];
                 if (sample.fps >= 100.0f)
                     snprintf(formatted, sizeof(formatted), "%.0f", sample.fps);
@@ -488,18 +503,26 @@ void OnRender_Hook(MonoObject* instance)
                 unsigned int &logged_samples =
                     eta_style ? eta_reader_samples : onion_reader_samples;
                 if (logged_samples++ < 3)
-                    shellui_log("[FPS-%s] sample pid=%d tid=%s fps=%s source=0x%02x",
+                    shellui_log("[FPS-%s] sample pid=%d tid=%s fps=%s source=0x%02x%s",
                                 eta_style ? "etaHEN" : "OnionHEN", sample.pid,
-                                sample.title_id, formatted, sample.source);
+                                sample.title_id, formatted, sample.source,
+                                used_native_fallback ? " fallback=OnionHEN-native" : "");
             } else {
                 static unsigned int eta_reader_failures = 0;
                 static unsigned int onion_reader_failures = 0;
                 unsigned int &failures =
                     eta_style ? eta_reader_failures : onion_reader_failures;
-                if (failures++ % 10 == 0)
-                    shellui_log("[FPS-%s] sample unavailable path=%s status=%d",
-                                eta_style ? "etaHEN" : "OnionHEN", sample_path,
-                                sample_status);
+                if (failures++ % 10 == 0) {
+                    if (eta_style) {
+                        shellui_log("[FPS-etaHEN] sample unavailable path=%s status=%d",
+                                    ETA_SYSTEM_TMP_FPS_SAMPLE, sample_status);
+                        shellui_log("[FPS-etaHEN] native fallback unavailable path=%s status=%d",
+                                    ONION_SYSTEM_TMP_FPS_SAMPLE, native_status);
+                    } else {
+                        shellui_log("[FPS-OnionHEN] sample unavailable path=%s status=%d",
+                                    ONION_SYSTEM_TMP_FPS_SAMPLE, sample_status);
+                    }
+                }
             }
             fps_value = Invoke<MonoObject*>(pui_img, mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Widget"), Get_Property<MonoObject*>(pui_img, "Sce.PlayStation.PUI.UI2", "Scene", Game, "RootWidget"), "FindWidgetByName", mono_string_new(Root_Domain, "id_fps_value"));
             Set_Property(mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label"), fps_value, "Text", mono_string_new(Root_Domain, current_fps.c_str()));

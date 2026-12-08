@@ -24,7 +24,8 @@ extern "C" int sceKernelGetProcessName(int pid, char *name);
 
 namespace {
 
-constexpr const char *kEnabledMarker = "/system_tmp/onionhen_fps_enabled";
+constexpr const char *kOnionStyleMarker = "/system_tmp/onionhen_fps_enabled";
+constexpr const char *kEtaStyleMarker = "/system_tmp/fps_enabled";
 constexpr unsigned kWindowSize = onion::fps::kWindow;
 
 struct CounterState {
@@ -239,21 +240,26 @@ void sample_native(SamplerState &state, const std::string &title_id) {
 
 void *fps_sampler_thread(void *) {
   const bool sample_file_ready = onion::fps::publish_open();
-  LOG_INFO("FPS sampler started sample_file=%s ready=%d enabled_marker=%s",
+  LOG_INFO("FPS sampler started sample_file=%s ready=%d eta_marker=%s onion_marker=%s",
            ONION_SYSTEM_TMP_FPS_SAMPLE, sample_file_ready ? 1 : 0,
-           kEnabledMarker);
+           kEtaStyleMarker, kOnionStyleMarker);
   SamplerState state;
   bool has_enabled_state = false;
-  bool previous_enabled = false;
+  bool previous_eta_enabled = false;
+  bool previous_onion_enabled = false;
   double last_target_log = 0.0;
 
   for (;;) {
-    const bool enabled = access(kEnabledMarker, F_OK) == 0;
-    if (!has_enabled_state || enabled != previous_enabled) {
-      LOG_INFO("FPS sampler setting enabled=%d marker=%s", enabled ? 1 : 0,
-               kEnabledMarker);
+    const bool eta_style_enabled = access(kEtaStyleMarker, F_OK) == 0;
+    const bool onion_style_enabled = access(kOnionStyleMarker, F_OK) == 0;
+    const bool enabled = eta_style_enabled || onion_style_enabled;
+    if (!has_enabled_state || eta_style_enabled != previous_eta_enabled ||
+        onion_style_enabled != previous_onion_enabled) {
+      LOG_INFO("FPS sampler styles etaHEN=%d OnionHEN=%d",
+               eta_style_enabled ? 1 : 0, onion_style_enabled ? 1 : 0);
       has_enabled_state = true;
-      previous_enabled = enabled;
+      previous_eta_enabled = eta_style_enabled;
+      previous_onion_enabled = onion_style_enabled;
     }
     if (!enabled) {
       /* Keep a live BC hook's state so re-enabling does not patch it twice. */
@@ -298,8 +304,15 @@ void *fps_sampler_thread(void *) {
                           : "unsupported"));
     }
 
-    if (onion::fps::is_ps4_bc_title(title_id.c_str()))
-      sample_bc(state, title_id);
+    if (onion::fps::is_ps4_bc_title(title_id.c_str())) {
+      /* etaHEN's injected flip hook remains the PS4 BC source in etaHEN
+       * style. Do not install a second BC hook; the native sampler is needed
+       * as a fallback only for PS5-native titles. */
+      if (onion_style_enabled)
+        sample_bc(state, title_id);
+      else
+        publish_invalid(static_cast<int>(state.pid), title_id.c_str());
+    }
     else if (onion::fps::is_ps5_native_title(title_id.c_str()))
       sample_native(state, title_id);
     else
