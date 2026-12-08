@@ -163,22 +163,41 @@ void sample_bc(SamplerState &state, const std::string &title_id) {
 
 void sample_native(SamplerState &state, const std::string &title_id) {
   onion::fps::HybridIn input;
-  uint64_t count = 0;
-  float fps = 0.0f;
+  uint64_t ring_count = 0;
+  uint64_t global_count = 0;
+  uint64_t scanout_count = 0;
+  float ring_fps = 0.0f;
+  float global_fps = 0.0f;
+  float scanout_fps = 0.0f;
+  onion::fps::AgcSampleStatus ring_status =
+      onion::fps::AgcSampleStatus::NotAttempted;
+  onion::fps::AgcSampleStatus global_status =
+      onion::fps::AgcSampleStatus::NotAttempted;
+  onion::fps::DceSampleStatus dce_status =
+      onion::fps::DceSampleStatus::NotAttempted;
 
-  if (state.agc.sample_ring(state.pid, &count) &&
-      sample_rate(state.ring, count, &fps)) {
+  const bool ring_read =
+      state.agc.sample_ring(state.pid, &ring_count, &ring_status);
+  const bool ring_rate =
+      ring_read && sample_rate(state.ring, ring_count, &ring_fps);
+  if (ring_rate) {
     input.ring_ok = true;
-    input.ring = fps;
+    input.ring = ring_fps;
   }
-  if (state.agc.sample_global(state.pid, &count) &&
-      sample_rate(state.global, count, &fps)) {
+  const bool global_read =
+      state.agc.sample_global(state.pid, &global_count, &global_status);
+  const bool global_rate =
+      global_read && sample_rate(state.global, global_count, &global_fps);
+  if (global_rate) {
     input.global_ok = true;
-    input.global = fps;
+    input.global = global_fps;
   }
-  if (state.dce.sample(&count) && sample_rate(state.scanout, count, &fps)) {
+  const bool scanout_read = state.dce.sample(&scanout_count, &dce_status);
+  const bool scanout_rate =
+      scanout_read && sample_rate(state.scanout, scanout_count, &scanout_fps);
+  if (scanout_rate) {
     input.scanout_ok = true;
-    input.scanout = fps;
+    input.scanout = scanout_fps;
   }
 
   onion::fps::HybridOut output = onion::fps::compose(input);
@@ -199,6 +218,19 @@ void sample_native(SamplerState &state, const std::string &title_id) {
                input.ring_ok ? 1 : 0, input.global_ok ? 1 : 0,
                input.scanout_ok ? 1 : 0, state.dce.is_open() ? 1 : 0,
                state.dce.unavailable() ? 1 : 0, state.dce.last_errno());
+      LOG_WARN("FPS sampler native status tid=%s ring=%s global=%s dce=%s",
+               title_id.c_str(),
+               onion::fps::agc_sample_status_name(ring_status),
+               onion::fps::agc_sample_status_name(global_status),
+               onion::fps::dce_sample_status_name(dce_status));
+      LOG_WARN("FPS sampler native counts tid=%s ring=%llu/%d/%.2f global=%llu/%d/%.2f scanout=%llu/%d/%.2f",
+               title_id.c_str(),
+               static_cast<unsigned long long>(ring_count), ring_rate ? 1 : 0,
+               ring_fps,
+               static_cast<unsigned long long>(global_count), global_rate ? 1 : 0,
+               global_fps,
+               static_cast<unsigned long long>(scanout_count),
+               scanout_rate ? 1 : 0, scanout_fps);
       last_invalid_log = now;
     }
     publish_invalid(static_cast<int>(state.pid), title_id.c_str());

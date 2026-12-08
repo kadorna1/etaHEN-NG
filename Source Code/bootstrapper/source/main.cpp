@@ -376,20 +376,21 @@ static void cleanup(void);
       close(fd);
     }
 
-    // kadorna1: refresh the persistent icon on every start so existing installs
-    // receive the updated etaHEN-NG artwork, not only first-time installs.
-    // ShellUI redirects its menu icon URI to this user-data copy at runtime.
+    // Publish the icon into the system asset namespace used by HomeUI and the
+    // SettingsPlugin image resolver. Refresh it on every bootstrap start.
     {
-      int fd = open("/data/etaHEN/etahen.png", O_WRONLY | O_CREAT | O_TRUNC, 0666);
+      mkdir("/system_ex/vsh_asset", 0777);
+      int fd = open("/system_ex/vsh_asset/onionhen.png",
+                    O_WRONLY | O_CREAT | O_TRUNC, 0666);
       if (fd == -1) {
-        klog_printf("[launcher-icon] open failed for /data/etaHEN/etahen.png: errno=%d\n", errno);
+        klog_printf("[launcher-icon] open failed for system icon: errno=%d\n", errno);
       } else {
         const ssize_t written = write(fd, sicon_start, sicon_size);
         if (written != (ssize_t)sicon_size) {
           klog_printf("[launcher-icon] write failed: bytes=%ld expected=%u errno=%d\n",
                       (long)written, sicon_size, errno);
         } else {
-          klog_printf("[launcher-icon] wrote %u bytes to /data/etaHEN/etahen.png\n",
+          klog_printf("[launcher-icon] wrote %u bytes to /system_ex/vsh_asset/onionhen.png\n",
                       sicon_size);
         }
         close(fd);

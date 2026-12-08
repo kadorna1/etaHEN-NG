@@ -1108,6 +1108,8 @@ int main(int argc, char const *argv[]) {
       notify("Failed to detour Func Set1");
     }
 
+    Install_Launcher_Icon_Focus_Hook(REACTPUI_img);
+
 #if 1
     CallDecrypt_orig = (void( * )(unsigned char * , int, int, int * , int * )) DetourFunction(Get_Address_of_Method(REACTPUI_img, security_namespace.c_str(), bundle_decryptor.c_str(), decrypt_method.c_str(), 5), (void * )&CallDecrypt);
     if (!CallDecrypt_orig) {

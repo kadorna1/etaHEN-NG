@@ -656,6 +656,7 @@ extern  std::string remote_play_xml;
 extern  bool is_game_open;
 extern  bool is_current_game_open;
 extern MonoImage* pui_img;
+void Install_Launcher_Icon_Focus_Hook(MonoImage *react_pui_image);
 extern MonoImage* AppSystem_img;
 extern MonoObject* Game;
 

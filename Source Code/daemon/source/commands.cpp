@@ -612,8 +612,7 @@ void *fifo_and_dumper_thread(void *args) noexcept {
     }
 
 
-    if (global_conf.overlay_fps_style == 1 &&
-        if_exists("/system_tmp/fps_enabled") &&
+    if (if_exists("/system_tmp/fps_enabled") &&
         (tid.rfind("CUSA") != std::string::npos || tid.rfind("SCUS") != std::string::npos)) {
         // cmd_enable_fps(bappid);
         if(is_800)

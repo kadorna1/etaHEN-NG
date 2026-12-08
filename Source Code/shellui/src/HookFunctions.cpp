@@ -16,6 +16,7 @@ along with this program; see the file COPYING. If not, see
 
 #include "HookedFuncs.hpp"
 #include "settings_bundle_patch.h"
+#include "homeui_top_nav_patch.hpp"
 #include "RemotePlay.h"
 #include "Detour.h"
 #include "ipc.hpp"
@@ -39,6 +40,62 @@ extern "C"{
 }
 
 extern bool is_6xx, is_3xx;
+
+namespace {
+
+using ReactIconSetter = void (*)(MonoObject *, MonoObject *);
+ReactIconSetter original_set_icon_source = nullptr;
+ReactIconSetter set_inverted_icon_source = nullptr;
+constexpr const char *kLauncherIconPath =
+    "/system_ex/vsh_asset/onionhen.png";
+
+void SetIconSource_Hook(MonoObject *instance, MonoObject *source) {
+  if (original_set_icon_source)
+    original_set_icon_source(instance, source);
+
+  static thread_local unsigned int recursion_depth = 0;
+  if (recursion_depth || !instance || !source || !set_inverted_icon_source ||
+      !mono_object_to_string)
+    return;
+
+  MonoObject *exception = nullptr;
+  MonoString *source_text = mono_object_to_string(source, &exception);
+  if (exception || !source_text ||
+      Mono_to_String(source_text).find(kLauncherIconPath) == std::string::npos)
+    return;
+
+  ++recursion_depth;
+  set_inverted_icon_source(instance, source);
+  --recursion_depth;
+  shellui_log("[Launcher-Icon] mirrored etaHEN-NG icon to focus state");
+}
+
+} // namespace
+
+void Install_Launcher_Icon_Focus_Hook(MonoImage *react_pui_image) {
+  if (!react_pui_image) {
+    shellui_log("[Launcher-Icon] ReactNative.PUI image missing; focus icon hook skipped");
+    return;
+  }
+
+  set_inverted_icon_source = reinterpret_cast<ReactIconSetter>(
+      Get_Address_of_Method(react_pui_image, "ReactNative.Views.UI3.View",
+                            "ReactButtonShadowNode", "SetinvertedIconSource", 1));
+  const uint64_t target = Get_Address_of_Method(
+      react_pui_image, "ReactNative.Views.UI3.View", "ReactButtonShadowNode",
+      "SetIconSource", 1);
+  if (!target || !set_inverted_icon_source) {
+    shellui_log("[Launcher-Icon] ReactButton icon methods unavailable target=%d focus=%d",
+                target ? 1 : 0, set_inverted_icon_source ? 1 : 0);
+    return;
+  }
+
+  original_set_icon_source = reinterpret_cast<ReactIconSetter>(
+      DetourFunction(target, reinterpret_cast<void *>(&SetIconSource_Hook)));
+  shellui_log("[Launcher-Icon] focus icon hook %s",
+              original_set_icon_source ? "installed" : "failed");
+}
+
 /* ================================= ORIG HOOKED MONO FUNCS ============================================= */
 int (*oOnPress)(MonoObject* Instance, MonoObject* element, MonoObject* e) = nullptr;
 int (*oOnPreCreate)(MonoObject* Instance, MonoObject* element) = nullptr;
@@ -362,10 +419,29 @@ int ioctl_hook(int fd, unsigned long request, void *argp) {
   int ret = __syscall(IOCTL_SYSCALL, fd, request, argp);
   if (ret == 0 && request == DECRYPT_RNPS_BUNDLE) {
       ioctl_C0105203_args *args = (ioctl_C0105203_args *)argp;
+      static unsigned int rnps_trace_count = 0;
+      const unsigned int rnps_trace = rnps_trace_count++;
+      if (args && args->buffer && args->size > 0) {
+        if (rnps_trace < 16) {
+          const unsigned char *bytes =
+              static_cast<const unsigned char *>(args->buffer);
+          shellui_log("[HomeUI-Shortcut] decrypted RNPS #%u size=%d head=%02x %02x %02x %02x",
+                      rnps_trace, args->size,
+                      args->size > 0 ? bytes[0] : 0,
+                      args->size > 1 ? bytes[1] : 0,
+                      args->size > 2 ? bytes[2] : 0,
+                      args->size > 3 ? bytes[3] : 0);
+        }
 #if SHELL_DEBUG == 1
       shellui_log("ioctl_hook called with fd: %d, request: 0x%X, argp: %p", fd, request, argp);
 #endif
-      patch_bundle_strings((unsigned char*)args->buffer, &args->size, args->size);
+        patch_bundle_strings((unsigned char*)args->buffer, &args->size, args->size);
+        patch_homeui_top_nav(static_cast<unsigned char *>(args->buffer),
+                             &args->size, args->size);
+      } else {
+        shellui_log("[HomeUI-Shortcut] RNPS decrypt returned invalid buffer args=%p",
+                    static_cast<void *>(args));
+      }
   }
   return ret;
 }
@@ -384,7 +460,15 @@ void CallDecrypt(unsigned char* bundleData, int bundleOffset, int bundleSize, in
   }
   
   CallDecrypt_orig(bundleData, bundleOffset, bundleSize, payloadOffset, realPayloadSize);
+  static unsigned int homeui_decrypt_trace_count = 0;
+  if (homeui_decrypt_trace_count < 32) {
+    shellui_log("[HomeUI-Shortcut] managed decrypt #%u offset=%d size=%d payload_offset=%d payload_size=%d",
+                homeui_decrypt_trace_count, bundleOffset, bundleSize,
+                *payloadOffset, *realPayloadSize);
+  }
+  ++homeui_decrypt_trace_count;
   patch_bundle_strings(bundleData, realPayloadSize, *realPayloadSize);
+  patch_homeui_top_nav(bundleData, realPayloadSize, *realPayloadSize);
 }
 
 
@@ -1263,9 +1347,8 @@ int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
                     if_exists("/system_tmp/onionhen_fps_enabled") ? 1 : 0);
         if (global_conf.overlay_fps)
             CreateGameWidget(CREATE_FPS_OVERLAY);
-        reload_main_settings = true;
         if (style != 0)
-            notify("Restart the open game to apply the FPS style");
+            notify("FPS counter style updated");
     }
     else if (id == "id_overlay_ip") {
 		if (atoi(value.c_str()) == global_conf.overlay_ip) {
@@ -2049,13 +2132,19 @@ MonoString * CxmlUri_Hook(MonoObject * Instance, MonoString * uri) {
     return CxmlUri(Instance, uri);
   }
   std::string uri_string = Mono_to_String(uri);
+  static unsigned int icon_uri_trace_count = 0;
+  if (icon_uri_trace_count < 64) {
+    shellui_log("[Toolbox-Icon] SettingsPlugin.CxmlUri #%u uri=%s",
+                icon_uri_trace_count, uri_string.c_str());
+  }
+  ++icon_uri_trace_count;
   #if SHELL_DEBUG==1 
   shellui_log("uri_string: %s", uri_string.c_str());
   #endif
   ///shellui_log("CxmlUri_Hook: %s", uri_string.c_str());
   if (uri_string.find("icon_setting") != std::string::npos) {
     static constexpr const char *kEtaHENMenuIcon =
-        "/user/data/etaHEN/etahen.png";
+        "/system_ex/vsh_asset/onionhen.png";
     const bool icon_exists = if_exists(kEtaHENMenuIcon);
     shellui_log("[Toolbox-Icon] Settings icon request redirected=%d path=%s",
                 icon_exists ? 1 : 0, kEtaHENMenuIcon);
@@ -2577,6 +2666,11 @@ bool handle_uri_boot_common(MonoString* uri, int opt, MonoString* titleIdForBoot
 #endif
         
         return true; // Signal to redirect
+    }
+    else if (uri_string == "OnionHEN?NavUI=1" ||
+             uri_string == "OnionHEN?NavUI") {
+      shellui_log("[HomeUI-Shortcut] opening etaHEN-NG Toolbox");
+      return true;
     }
 
     return false; // No redirect needed

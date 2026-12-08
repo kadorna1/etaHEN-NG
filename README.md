@@ -58,6 +58,7 @@ Port: XXXX
  - Firmware-aware ShellUI injection that uses a private stack for remote calls and waits for the stager before resuming the shell thread
  - React Native Debug Settings routing to the legacy Toolbox on firmware 11.00 and newer
  - etaHEN-NG Settings menu label and launcher icon on supported firmware
+ - Firmware-profiled HomeUI top-navigation shortcut to open etaHEN-NG Toolbox
  - Game Overlay Menu with Top Center positioning and an FPS style selector: Off, etaHEN, or OnionHEN, with a separate sample feed for each FPS reader
  - Custom etaHEN [Plugins](https://github.com/LightningMods/etaHEN-SDK/tree/main/Plugin_samples)
  - [Toolbox] Install the Homebrew Store on the console
