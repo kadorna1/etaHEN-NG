@@ -44,6 +44,8 @@ along with this program; see the file COPYING. If not, see
 #include "elfldr.h"
 #include "pt.h"
 
+// Use the SDK kernel_proc_* helpers for target memory. They fall back to
+// kernel-assisted access when mdbg cannot write to the spawned process.
 
 #ifndef IPV6_2292PKTOPTIONS
 #define IPV6_2292PKTOPTIONS 25
@@ -161,8 +163,8 @@ pt_reload(elfldr_ctx_t *ctx, Elf64_Phdr *phdr) {
 
   // Resore data
   else {
-    if(mdbg_copyin(ctx->pid, data, addr, memsz)) {
-      perror("mdbg_copyin");
+    if(kernel_proc_copyin(ctx->pid, data, addr, memsz)) {
+      perror("kernel_proc_copyin");
       error = -1;
     }
     pt_munmap(ctx->pid, addr, memsz);
@@ -263,8 +265,8 @@ elfldr_load(pid_t pid, uint8_t *elf) {
     }
   }
 
-  if(mdbg_copyin(ctx.pid, ctx.base_mirror, ctx.base_addr, ctx.base_size)) {
-    perror("mdbg_copyin");
+  if(kernel_proc_copyin(ctx.pid, ctx.base_mirror, ctx.base_addr, ctx.base_size)) {
+    perror("kernel_proc_copyin");
     error = 1;
   }
 
@@ -323,12 +325,12 @@ elfldr_payload_args(pid_t pid) {
     return 0;
   }
 
-  mdbg_setint(pid, buf+0x00, 20);
-  mdbg_setint(pid, buf+0x04, IPPROTO_IPV6);
-  mdbg_setint(pid, buf+0x08, IPV6_TCLASS);
-  mdbg_setint(pid, buf+0x0c, 0);
-  mdbg_setint(pid, buf+0x10, 0);
-  mdbg_setint(pid, buf+0x14, 0);
+  kernel_proc_setint(pid, buf+0x00, 20);
+  kernel_proc_setint(pid, buf+0x04, IPPROTO_IPV6);
+  kernel_proc_setint(pid, buf+0x08, IPV6_TCLASS);
+  kernel_proc_setint(pid, buf+0x0c, 0);
+  kernel_proc_setint(pid, buf+0x10, 0);
+  kernel_proc_setint(pid, buf+0x14, 0);
   if(pt_setsockopt(pid, master_sock, IPPROTO_IPV6, IPV6_2292PKTOPTIONS, buf, 24)) {
     pt_perror(pid, "pt_setsockopt");
     return 0;
@@ -339,11 +341,11 @@ elfldr_payload_args(pid_t pid) {
     return 0;
   }
 
-  mdbg_setint(pid, buf+0x00, 0);
-  mdbg_setint(pid, buf+0x04, 0);
-  mdbg_setint(pid, buf+0x08, 0);
-  mdbg_setint(pid, buf+0x0c, 0);
-  mdbg_setint(pid, buf+0x10, 0);
+  kernel_proc_setint(pid, buf+0x00, 0);
+  kernel_proc_setint(pid, buf+0x04, 0);
+  kernel_proc_setint(pid, buf+0x08, 0);
+  kernel_proc_setint(pid, buf+0x0c, 0);
+  kernel_proc_setint(pid, buf+0x10, 0);
   if(pt_setsockopt(pid, victim_sock, IPPROTO_IPV6, IPV6_PKTINFO, buf, 20)) {
     pt_perror(pid, "pt_setsockopt");
     return 0;
@@ -370,21 +372,21 @@ elfldr_payload_args(pid_t pid) {
   // sys_dynlib_dlsym is invoked at <sceKernelDlsym+4>: e8 xx xx xx xx ; call rel32
   intptr_t dlsym = pt_resolve(pid, "LwG8g3niqwA") + 4;
   int32_t  rel32 = 0;
-  mdbg_copyout(pid, dlsym+1, &rel32, sizeof(rel32));
+  kernel_proc_copyout(pid, dlsym+1, &rel32, sizeof(rel32));
   dlsym += rel32;
   dlsym += 5; // length of the call instruction
 
-  mdbg_setlong(pid, args + 0x00, dlsym);
-  mdbg_setlong(pid, args + 0x08, rwpipe);
-  mdbg_setlong(pid, args + 0x10, rwpair);
-  mdbg_setlong(pid, args + 0x18, kpipe_addr);
-  mdbg_setlong(pid, args + 0x20, KERNEL_ADDRESS_DATA_BASE);
-  mdbg_setlong(pid, args + 0x28, payloadout);
-  mdbg_setint(pid, rwpipe + 0, pipe0);
-  mdbg_setint(pid, rwpipe + 4, pipe1);
-  mdbg_setint(pid, rwpair + 0, master_sock);
-  mdbg_setint(pid, rwpair + 4, victim_sock);
-  mdbg_setint(pid, payloadout, 0);
+  kernel_proc_setlong(pid, args + 0x00, dlsym);
+  kernel_proc_setlong(pid, args + 0x08, rwpipe);
+  kernel_proc_setlong(pid, args + 0x10, rwpair);
+  kernel_proc_setlong(pid, args + 0x18, kpipe_addr);
+  kernel_proc_setlong(pid, args + 0x20, KERNEL_ADDRESS_DATA_BASE);
+  kernel_proc_setlong(pid, args + 0x28, payloadout);
+  kernel_proc_setint(pid, rwpipe + 0, pipe0);
+  kernel_proc_setint(pid, rwpipe + 4, pipe1);
+  kernel_proc_setint(pid, rwpair + 0, master_sock);
+  kernel_proc_setint(pid, rwpair + 4, victim_sock);
+  kernel_proc_setint(pid, payloadout, 0);
 
   return args;
 }
@@ -441,8 +443,8 @@ elfldr_prepare_exec(pid_t pid, uint8_t *elf) {
     return -1;
   }
 
-  if(mdbg_copyin(pid, call_rax, r.r_rip, sizeof(call_rax))) {
-    perror("mdbg_copyin");
+  if(kernel_proc_copyin(pid, call_rax, r.r_rip, sizeof(call_rax))) {
+    perror("kernel_proc_copyin");
     return -1;
   }
 
@@ -470,20 +472,20 @@ elfldr_set_heap_size(pid_t pid, ssize_t size) {
     return -1;
   }
 
-  if(mdbg_copyout(pid, sceProcParam+56, &sceLibcParam,
+  if(kernel_proc_copyout(pid, sceProcParam+56, &sceLibcParam,
 		  sizeof(sceLibcParam))) {
-    perror("mdbg_copyout");
+    perror("kernel_proc_copyout");
     return -1;
   }
 
-  if(mdbg_copyout(pid, sceLibcParam+16, &sceLibcHeapSize,
+  if(kernel_proc_copyout(pid, sceLibcParam+16, &sceLibcHeapSize,
 		  sizeof(sceLibcHeapSize))) {
-    perror("mdbg_copyout");
+    perror("kernel_proc_copyout");
     return -1;
   }
 
-  if(mdbg_setlong(pid, sceLibcHeapSize, size)) {
-    perror("mdbg_setlong");
+  if(kernel_proc_setlong(pid, sceLibcHeapSize, size)) {
+    perror("kernel_proc_setlong");
     return -1;
   }
 
@@ -491,13 +493,13 @@ elfldr_set_heap_size(pid_t pid, ssize_t size) {
     return 0;
   }
 
-  if(mdbg_copyout(pid, sceLibcParam+72, &Need_sceLibc,
+  if(kernel_proc_copyout(pid, sceLibcParam+72, &Need_sceLibc,
 		  sizeof(Need_sceLibc))) {
-    perror("mdbg_copyout");
+    perror("kernel_proc_copyout");
     return -1;
   }
 
-  return mdbg_setlong(pid, sceLibcParam+32, Need_sceLibc);
+  return kernel_proc_setlong(pid, sceLibcParam+32, Need_sceLibc);
 }
 
 
@@ -516,8 +518,8 @@ elfldr_set_cwd(pid_t pid, const char* cwd) {
     return -1;
   }
 
-  if(mdbg_copyin(pid, cwd, buf, strlen(cwd)+1)) {
-    puts("mdbg_copyin() failed");
+  if(kernel_proc_copyin(pid, cwd, buf, strlen(cwd)+1)) {
+    puts("kernel_proc_copyin() failed");
     err = -1;
   }
   else if (pt_syscall(pid, SYS_chdir, buf) < 0) {
@@ -566,15 +568,15 @@ elfldr_set_environ(pid_t pid, char** envp) {
     size_t len = strlen(envp[i]) + 1;
 
     // copy string
-    if(mdbg_copyin(pid, envp[i], pos, len)) {
-      perror("mdbg_copyin");
+    if(kernel_proc_copyin(pid, envp[i], pos, len)) {
+      perror("kernel_proc_copyin");
       pt_munmap(pid, envp_addr, size);
       return -1;
     }
 
     // copy pointer to string 
-    if(mdbg_setlong(pid, envp_addr + (i*8), pos)) {
-      perror("mdbg_setlong");
+    if(kernel_proc_setlong(pid, envp_addr + (i*8), pos)) {
+      perror("kernel_proc_setlong");
       pt_munmap(pid, envp_addr, size);
       return -1;
     }
@@ -582,8 +584,8 @@ elfldr_set_environ(pid_t pid, char** envp) {
   }
 
   // null-terminate envp_addr
-  if(mdbg_setlong(pid, envp_addr + (n*8), 0)) {
-      perror("mdbg_setlong");
+  if(kernel_proc_setlong(pid, envp_addr + (n*8), 0)) {
+      perror("kernel_proc_setlong");
       pt_munmap(pid, envp_addr, size);
       return -1;
   }
@@ -595,8 +597,8 @@ elfldr_set_environ(pid_t pid, char** envp) {
     return -1;
   }
 
-  if(mdbg_setlong(pid, environ_addr, envp_addr)) {
-    perror("mdbg_setlong");
+  if(kernel_proc_setlong(pid, environ_addr, envp_addr)) {
+    perror("kernel_proc_setlong");
     pt_munmap(pid, envp_addr, size);
     return -1;
   }
@@ -615,7 +617,7 @@ elfldr_set_procname(pid_t pid, const char* name) {
     return -1;
   }
 
-  mdbg_copyin(pid, name, buf, strlen(name)+1);
+  kernel_proc_copyin(pid, name, buf, strlen(name)+1);
   pt_syscall(pid, SYS_thr_set_name, -1, buf);
   pt_msync(pid, buf, PAGE_SIZE, MS_SYNC);
   pt_munmap(pid, buf, PAGE_SIZE);
@@ -740,15 +742,15 @@ elfldr_spawn(const char* cwd, int stdio, uint8_t* elf, const char* name) {
     return -1;
   }
 
-  if((rc = mdbg_copyout(pid, brkpoint, &orginstr, sizeof(orginstr)))) {
-    perror("mdbg_copyout");
+  if((rc = kernel_proc_copyout(pid, brkpoint, &orginstr, sizeof(orginstr)))) {
+    perror("kernel_proc_copyout");
     klog_printf("elfldr_spawn: pre-main breakpoint read failed (pid=%d rc=%d errno=%d)\n",
                 pid, rc, errno);
     pt_detach(pid, SIGKILL);
     return -1;
   }
-  if((rc = mdbg_copyin(pid, &int3instr, brkpoint, sizeof(int3instr)))) {
-    perror("mdbg_copyin");
+  if((rc = kernel_proc_copyin(pid, &int3instr, brkpoint, sizeof(int3instr)))) {
+    perror("kernel_proc_copyin");
     klog_printf("elfldr_spawn: pre-main breakpoint write failed (pid=%d rc=%d errno=%d)\n",
                 pid, rc, errno);
     pt_detach(pid, SIGKILL);
@@ -782,8 +784,8 @@ elfldr_spawn(const char* cwd, int stdio, uint8_t* elf, const char* name) {
   }
   klog_printf("elfldr_spawn: child stopped before main (pid=%d status=0x%x signal=%d)\n",
               pid, wait_status, WSTOPSIG(wait_status));
-  if((rc = mdbg_copyin(pid, &orginstr, brkpoint, sizeof(orginstr)))) {
-    perror("mdbg_copyin");
+  if((rc = kernel_proc_copyin(pid, &orginstr, brkpoint, sizeof(orginstr)))) {
+    perror("kernel_proc_copyin");
     klog_printf("elfldr_spawn: pre-main breakpoint restore failed (pid=%d rc=%d errno=%d)\n",
                 pid, rc, errno);
     pt_detach(pid, SIGKILL);
