@@ -191,7 +191,8 @@ enum Cheats_Shortcut{
     OVERLAY_POS_TOP_LEFT = 0,
     OVERLAY_POS_TOP_RIGHT,
     OVERLAY_POS_BOTTOM_LEFT,
-    OVERLAY_POS_BOTTOM_RIGHT
+    OVERLAY_POS_BOTTOM_RIGHT,
+    OVERLAY_POS_TOP_CENTER
  };
 
  enum cheats_repo_source{
@@ -264,10 +265,51 @@ typedef struct etaHENSettings_t
 	float overlay_ip_x = 10.0f;
 	float overlay_ip_y = 110.0f;
 
-    overlay_positions overlay_pos = OVERLAY_POS_TOP_LEFT; //0=top left, 1=top right, 2=bottom left, 3=bottom right
+    overlay_positions overlay_pos = OVERLAY_POS_TOP_LEFT; //0=top left, 1=top right, 2=bottom left, 3=bottom right, 4=top center
     cheats_repo_source selected_cheats_repo = CHEATS_REPO_ETAHEN;
 
 } etaHENSettings;
+
+inline void apply_overlay_layout(etaHENSettings &settings) {
+    switch (settings.overlay_pos) {
+    case OVERLAY_POS_TOP_RIGHT:
+        settings.overlay_fps_x = 1720.0f; settings.overlay_fps_y = 10.0f;
+        settings.overlay_gpu_x = 1720.0f; settings.overlay_gpu_y = 35.0f;
+        settings.overlay_cpu_x = 1720.0f; settings.overlay_cpu_y = 60.0f;
+        settings.overlay_ram_x = 1720.0f; settings.overlay_ram_y = 85.0f;
+        settings.overlay_ip_x = 1670.0f; settings.overlay_ip_y = 110.0f;
+        break;
+    case OVERLAY_POS_BOTTOM_LEFT:
+        settings.overlay_ram_x = 10.0f; settings.overlay_ram_y = 970.0f;
+        settings.overlay_cpu_x = 10.0f; settings.overlay_cpu_y = 990.0f;
+        settings.overlay_gpu_x = 10.0f; settings.overlay_gpu_y = 1010.0f;
+        settings.overlay_fps_x = 10.0f; settings.overlay_fps_y = 1030.0f;
+        settings.overlay_ip_x = 10.0f; settings.overlay_ip_y = 1050.0f;
+        break;
+    case OVERLAY_POS_BOTTOM_RIGHT:
+        settings.overlay_ram_x = 1720.0f; settings.overlay_ram_y = 970.0f;
+        settings.overlay_cpu_x = 1720.0f; settings.overlay_cpu_y = 990.0f;
+        settings.overlay_gpu_x = 1720.0f; settings.overlay_gpu_y = 1010.0f;
+        settings.overlay_fps_x = 1720.0f; settings.overlay_fps_y = 1030.0f;
+        settings.overlay_ip_x = 1670.0f; settings.overlay_ip_y = 1050.0f;
+        break;
+    case OVERLAY_POS_TOP_CENTER:
+        settings.overlay_fps_x = 905.0f; settings.overlay_fps_y = 10.0f;
+        settings.overlay_gpu_x = 880.0f; settings.overlay_gpu_y = 35.0f;
+        settings.overlay_cpu_x = 880.0f; settings.overlay_cpu_y = 60.0f;
+        settings.overlay_ram_x = 890.0f; settings.overlay_ram_y = 85.0f;
+        settings.overlay_ip_x = 845.0f; settings.overlay_ip_y = 110.0f;
+        break;
+    case OVERLAY_POS_TOP_LEFT:
+    default:
+        settings.overlay_fps_x = 10.0f; settings.overlay_fps_y = 10.0f;
+        settings.overlay_gpu_x = 10.0f; settings.overlay_gpu_y = 35.0f;
+        settings.overlay_cpu_x = 10.0f; settings.overlay_cpu_y = 60.0f;
+        settings.overlay_ram_x = 10.0f; settings.overlay_ram_y = 85.0f;
+        settings.overlay_ip_x = 10.0f; settings.overlay_ip_y = 110.0f;
+        break;
+    }
+}
 
 
 extern etaHENSettings global_conf;

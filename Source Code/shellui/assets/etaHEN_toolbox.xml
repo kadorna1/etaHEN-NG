@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <system_settings version="1.0" plugin="debug_settings_plugin">
 
-  <!-- ★etaHEN Toolbox -->
-  <setting_list id="id_debug_settings" title="★etaHEN Toolbox" initial_focus_to="id_game_package_installer">
+  <!-- ★ etaHEN-NG Toolbox -->
+  <setting_list id="id_debug_settings" title="★ etaHEN-NG Toolbox" initial_focus_to="id_game_package_installer">
     <!-- PKG Installer -->
     <link id="id_game_package_installer" title="Package Installer" file="PkgInstaller/data/pkginstaller.xml"/>
 
@@ -32,6 +32,7 @@
              <list_item id="id_overlay_pos_2" title="Top Right" value="1"/>
              <list_item id="id_overlay_pos_3" title="Bottom Left" value="2"/>
              <list_item id="id_overlay_pos_4" title="Bottom Right" value="3"/>
+             <list_item id="id_overlay_pos_5" title="Top Center" value="4"/>
            </list>
            <list id="id_overlay_fps_style" title="FPS Counter Style" second_title="Choose a style or turn it off. Restart an open game after changing styles.">
              <list_item id="id_overlay_fps_style_off" title="Off" value="0"/>

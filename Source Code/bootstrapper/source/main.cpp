@@ -378,37 +378,19 @@ static void cleanup(void);
 
     // kadorna1: refresh the persistent icon on every start so existing installs
     // receive the updated etaHEN-NG artwork, not only first-time installs.
+    // ShellUI redirects its menu icon URI to this user-data copy at runtime.
     {
       int fd = open("/data/etaHEN/etahen.png", O_WRONLY | O_CREAT | O_TRUNC, 0666);
       if (fd == -1) {
-        perror("open failed");
+        klog_printf("[launcher-icon] open failed for /data/etaHEN/etahen.png: errno=%d\n", errno);
       } else {
-        if (write(fd, & sicon_start, sicon_size) != sicon_size) {
-          perror("write failed");
-        }
-        close(fd);
-      }
-    }
- 
-    {
-      int fd = open("/system_ex/rnps/apps/NPXS40008/assets/src/modules/categoriesList/assets/texture/etahen_sicon.png", O_WRONLY | O_CREAT | O_TRUNC, 0666);
-      if (fd == -1) {
-        perror("open failed");
-      } else {
-        if (write(fd, & sicon_start, sicon_size) != sicon_size) {
-          perror("write failed");
-        }
-        close(fd);
-      }
-    }
- 
-    {
-      int fd = open("/mnt/rnps/apps/NPXS40008/assets/src/modules/categoriesList/assets/texture/etahen_sicon.png", O_WRONLY | O_CREAT | O_TRUNC, 0666);
-      if (fd == -1) {
-        perror("open failed");
-      } else {
-        if (write(fd, & sicon_start, sicon_size) != sicon_size) {
-          perror("write failed");
+        const ssize_t written = write(fd, sicon_start, sicon_size);
+        if (written != (ssize_t)sicon_size) {
+          klog_printf("[launcher-icon] write failed: bytes=%ld expected=%u errno=%d\n",
+                      (long)written, sicon_size, errno);
+        } else {
+          klog_printf("[launcher-icon] wrote %u bytes to /data/etaHEN/etahen.png\n",
+                      sicon_size);
         }
         close(fd);
       }

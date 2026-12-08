@@ -15,6 +15,7 @@ along with this program; see the file COPYING. If not, see
 <http://www.gnu.org/licenses/>.  */
 
 #include "HookedFuncs.hpp"
+#include "settings_bundle_patch.h"
 #include "RemotePlay.h"
 #include "Detour.h"
 #include "ipc.hpp"
@@ -323,30 +324,35 @@ error:
 }
 
 void patch_bundle_strings(unsigned char* buffer, int* size_ptr, int actual_size) {
-  if (!buffer || !size_ptr) {
+  if (!buffer || actual_size <= 0) {
       return;
   }
-  
-  // Replace "Debug Settings" with "etaHEN Toolbox"
-  int count = replace_all(buffer, size_ptr, actual_size, "Debug Settings", "etaHEN Toolbox");
+
+  (void)size_ptr;
   static unsigned int toolbox_bundle_trace_count = 0;
   const unsigned int trace_index = toolbox_bundle_trace_count++;
-  if (trace_index < 128 || count > 0) {
-      shellui_log("[Toolbox-Diag] bundle patch #%u: size=%d replacements=%d new_size=%d",
-                  trace_index, actual_size, count, *size_ptr);
+  const char *profile = nullptr;
+  const SettingsBundleLabelPatchResult result =
+      patch_settings_bundle_label(buffer, static_cast<size_t>(actual_size),
+                                  &profile);
+  const char *status = "not a fingerprinted Settings bundle";
+  switch (result) {
+    case SettingsBundleLabelPatchResult::Patched:
+      status = "label patched";
+      break;
+    case SettingsBundleLabelPatchResult::AlreadyPatched:
+      status = "label already patched";
+      break;
+    case SettingsBundleLabelPatchResult::RecognizedLabelMissing:
+      status = "known bundle label not found";
+      break;
+    case SettingsBundleLabelPatchResult::NotRecognized:
+      break;
   }
-#if SHELL_DEBUG == 1
-  if (count > 0) {
-      shellui_log("patch_bundle_strings: Replaced %d occurrences of 'Debug Settings' with 'etaHEN Toolbox'", count);
-  } else {
-      shellui_log("patch_bundle_strings: No occurrences of 'Debug Settings' found");
+  if (trace_index < 8 || result != SettingsBundleLabelPatchResult::NotRecognized) {
+    shellui_log("[Toolbox-Label] bundle #%u size=%d status=%s profile=%s",
+                trace_index, actual_size, status, profile ? profile : "unknown");
   }
-#else
-  (void)count;
-#endif
-  
-  // Replace "icon_setting" with "etahen_sicon"
-  replace_all(buffer, size_ptr, actual_size, "icon_setting", "etahen_sicon");
 }
 
 int ioctl_hook(int fd, unsigned long request, void *argp) {
@@ -1245,12 +1251,19 @@ int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
         unlink("/system_tmp/onionhen_fps_enabled");
         global_conf.overlay_fps_style = style;
         global_conf.overlay_fps = style != 0;
-        if (style == 1)
+        if (style == 1) {
             touch_file("/system_tmp/fps_enabled");
-        else if (style == 2)
+        } else if (style == 2) {
             touch_file("/system_tmp/onionhen_fps_enabled");
+        }
+        shellui_log("[FPS] selected style=%d eta_marker=%d onion_marker=%d",
+                    style, if_exists("/system_tmp/fps_enabled") ? 1 : 0,
+                    if_exists("/system_tmp/onionhen_fps_enabled") ? 1 : 0);
         if (global_conf.overlay_fps)
             CreateGameWidget(CREATE_FPS_OVERLAY);
+        reload_main_settings = true;
+        if (style != 0)
+            notify("Restart the open game to apply the FPS style");
     }
     else if (id == "id_overlay_ip") {
 		if (atoi(value.c_str()) == global_conf.overlay_ip) {
@@ -1287,65 +1300,21 @@ int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
     }
     else if (id == "id_overlay_change_pos") {
 
-        if((overlay_positions)atoi(value.c_str()) == global_conf.overlay_pos){
+        const int requested_position = atoi(value.c_str());
+        if (requested_position < OVERLAY_POS_TOP_LEFT ||
+            requested_position > OVERLAY_POS_TOP_CENTER) {
+            notify("Invalid overlay position");
             return oOnPress(Instance, element, e);
-		}
-
-        global_conf.overlay_pos = (overlay_positions)atoi(value.c_str());
-
-        if (global_conf.overlay_pos == OVERLAY_POS_TOP_LEFT) {
-            global_conf.overlay_fps_x = 10.0f;
-            global_conf.overlay_fps_y = 10.0f;
-
-            global_conf.overlay_gpu_x = 10.0f;
-            global_conf.overlay_gpu_y = 35.0f;
-
-            global_conf.overlay_cpu_x = 10.0f;
-            global_conf.overlay_cpu_y = 60.0f;
-
-            global_conf.overlay_ram_x = 10.0f;
-            global_conf.overlay_ram_y = 85.0f;
-
-            global_conf.overlay_ip_x = 10.0f;
-            global_conf.overlay_ip_y = 110.0f;
         }
-        else if (global_conf.overlay_pos == OVERLAY_POS_BOTTOM_LEFT) {
-            global_conf.overlay_ram_x = 10.0f;
-            global_conf.overlay_ram_y = 970.0f;
-            global_conf.overlay_cpu_x = 10.0f;
-            global_conf.overlay_cpu_y = 990.0f;
-            global_conf.overlay_gpu_x = 10.0f;
-            global_conf.overlay_gpu_y = 1010.0f;
-            global_conf.overlay_fps_x = 10.0f;
-            global_conf.overlay_fps_y = 1030.0f;
-            global_conf.overlay_ip_x = 10.0f;
-            global_conf.overlay_ip_y = 1050.0f;
+        const overlay_positions new_position =
+            static_cast<overlay_positions>(requested_position);
+        if (new_position == global_conf.overlay_pos) {
+            return oOnPress(Instance, element, e);
         }
-        else if (global_conf.overlay_pos == OVERLAY_POS_TOP_RIGHT) {
-            global_conf.overlay_fps_x = 1720.0f;
-            global_conf.overlay_fps_y = 10.0f;
-            global_conf.overlay_gpu_x = 1720.0f;
-            global_conf.overlay_gpu_y = 35.0f;
-            global_conf.overlay_cpu_x = 1720.0f;
-            global_conf.overlay_cpu_y = 60.0f;
-            global_conf.overlay_ram_x = 1720.0f;
-            global_conf.overlay_ram_y = 85.0f;
-            global_conf.overlay_ip_x = 1670.0f;;
-            global_conf.overlay_ip_y = 110.0f;
-        }
-        else if (global_conf.overlay_pos == OVERLAY_POS_BOTTOM_RIGHT) {
-            global_conf.overlay_ram_x = 1720.0f;
-            global_conf.overlay_ram_y = 970.0f;
-            global_conf.overlay_cpu_x = 1720.0f;
-            global_conf.overlay_cpu_y = 990.0f;
-            global_conf.overlay_gpu_x = 1720.0f;
-            global_conf.overlay_gpu_y = 1010.0f;
-            global_conf.overlay_fps_x = 1720.0f;
-            global_conf.overlay_fps_y = 1030.0f;
-            global_conf.overlay_ip_x = 1670.0f;
-            global_conf.overlay_ip_y = 1050.0f;
-        }
-       
+
+        global_conf.overlay_pos = new_position;
+        apply_overlay_layout(global_conf);
+
         if (global_conf.overlay_cpu) {
             RemoveGameWidget(REMOVE_CPU_OVERLAY);
             CreateGameWidget(CREATE_CPU_OVERLAY);
@@ -2082,6 +2051,16 @@ MonoString * CxmlUri_Hook(MonoObject * Instance, MonoString * uri) {
   shellui_log("uri_string: %s", uri_string.c_str());
   #endif
   ///shellui_log("CxmlUri_Hook: %s", uri_string.c_str());
+  if (uri_string.find("icon_setting") != std::string::npos) {
+    static constexpr const char *kEtaHENMenuIcon =
+        "/user/data/etaHEN/etahen.png";
+    const bool icon_exists = if_exists(kEtaHENMenuIcon);
+    shellui_log("[Toolbox-Icon] Settings icon request redirected=%d path=%s",
+                icon_exists ? 1 : 0, kEtaHENMenuIcon);
+    if (icon_exists && Root_Domain && mono_string_new) {
+      return mono_string_new(Root_Domain, kEtaHENMenuIcon);
+    }
+  }
   if (uri_string.rfind("tex_store_icon") != std::string::npos) {
     //shellui_log("CxmlUri_Hook: Returning store icon");
     return mono_string_new(Root_Domain, "/user/data/etaHEN/assets/store.png");

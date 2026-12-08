@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <system_settings version="1.0" plugin="debug_settings_plugin">
 
-  <!-- ★etaHEN Toolbox -->
-  <setting_list id="id_debug_settings" title="★etaHEN Toolbox (Lite)" initial_focus_to="id_game_package_installer">
+  <!-- ★ etaHEN-NG Toolbox -->
+  <setting_list id="id_debug_settings" title="★ etaHEN-NG Toolbox (Lite)" initial_focus_to="id_game_package_installer">
 
     <link id="id_game_package_installer" title="Package Installer" file="PkgInstaller/data/pkginstaller.xml"/>
     <link id="id_external_hdd" title="External HDD" file="DebugSettings/data/debug_settings_external_hdd.xml" />

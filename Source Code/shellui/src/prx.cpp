@@ -355,28 +355,39 @@ AtomicString fps_string;
 ssize_t(*read_orig)(int fd, void *buf, size_t count) = nullptr;
 ssize_t read_hook(int fd, void* buf, size_t count) {
     ssize_t ret = read_orig(fd, buf, count);
-   // shellui_log("read_hook called: fd=%d, count=%zu, ret=%zd", fd, count, ret);
-    if (count == 65536) {
-        void* found = search_bytes(buf, 100, "FPS", 3);
+    if (ret > 0 && buf && count >= 64) {
+        size_t bytes_read = static_cast<size_t>(ret);
+        if (bytes_read > count)
+            bytes_read = count;
+        void* found = search_bytes(buf, bytes_read, "FPS", 3);
+        if (count >= 4096 && !found) {
+            static unsigned int read_probes = 0;
+            if (read_probes++ < 4)
+                shellui_log("[FPS-etaHEN] read probe requested=%zu returned=%zu token=0",
+                            count, bytes_read);
+        }
         if (found) {
-            const char* fps_ptr = (const char*)found;
-
-            // Skip "FPS" and any separators (: = space etc)
-            fps_ptr += 3; // Skip "FPS"
-            while (*fps_ptr && !isdigit(*fps_ptr)) {
+            const char* fps_ptr = static_cast<const char*>(found) + 3;
+            const char* end = static_cast<const char*>(buf) + bytes_read;
+            while (fps_ptr < end &&
+                   !isdigit(static_cast<unsigned char>(*fps_ptr))) {
                 fps_ptr++;
             }
 
-            // Extract the number
             std::string fps_value;
-            while (*fps_ptr && (isdigit(*fps_ptr) || *fps_ptr == '.')) {
-                fps_value += *fps_ptr;
+            while (fps_ptr < end && fps_value.size() < 15 &&
+                   (isdigit(static_cast<unsigned char>(*fps_ptr)) ||
+                    *fps_ptr == '.')) {
+                fps_value.push_back(*fps_ptr);
                 fps_ptr++;
             }
 
             if (!fps_value.empty()) {
                 fps_string.store(fps_value);
-              //  shellui_log("Captured FPS: %s", fps_value.c_str());
+                static unsigned int logged_samples = 0;
+                if (logged_samples++ < 3)
+                    shellui_log("[FPS-etaHEN] captured value=%s bytes=%zu",
+                                fps_value.c_str(), bytes_read);
             }
             return -1;
         }
@@ -554,8 +565,18 @@ void OnRender_Hook(MonoObject* instance)
                     else
                         snprintf(formatted, sizeof(formatted), "%.1f", sample.fps);
                     current_fps = formatted;
+                    static unsigned int onion_reader_samples = 0;
+                    if (onion_reader_samples++ < 3)
+                        shellui_log("[FPS-OnionHEN] sample pid=%d tid=%s fps=%s source=0x%02x",
+                                    sample.pid, sample.title_id, formatted,
+                                    sample.source);
                 } else {
                     current_fps = "--";
+                    static unsigned int onion_reader_failures = 0;
+                    if (onion_reader_failures++ % 60 == 0) {
+                        shellui_log("[FPS-OnionHEN] sample unavailable path=%s",
+                                    ONION_SYSTEM_TMP_FPS_SAMPLE);
+                    }
                 }
             }
             fps_value = Invoke<MonoObject*>(pui_img, mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Widget"), Get_Property<MonoObject*>(pui_img, "Sce.PlayStation.PUI.UI2", "Scene", Game, "RootWidget"), "FindWidgetByName", mono_string_new(Root_Domain, "id_fps_value"));

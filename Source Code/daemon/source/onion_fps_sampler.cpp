@@ -147,6 +147,16 @@ void sample_bc(SamplerState &state, const std::string &title_id) {
       fps <= onion::fps::kFpsMax) {
     publish_value(state, title_id, ONION_FPS_SRC_BC, fps);
   } else {
+    static double last_invalid_log = 0.0;
+    const double now = monotonic_seconds();
+    if (now - last_invalid_log >= 5.0) {
+      LOG_WARN("FPS sampler has no valid PS4 BC sample tid=%s pid=%d hook_installed=%d status=%s count=%llu",
+               title_id.c_str(), static_cast<int>(state.pid),
+               state.bc_hook.installed() ? 1 : 0,
+               onion::fps::bc_hook_status_name(status),
+               static_cast<unsigned long long>(count));
+      last_invalid_log = now;
+    }
     publish_invalid(static_cast<int>(state.pid), title_id.c_str());
   }
 }
@@ -180,16 +190,39 @@ void sample_native(SamplerState &state, const std::string &title_id) {
   }
   if (output.valid)
     publish_value(state, title_id, output.source, output.fps);
-  else
+  else {
+    static double last_invalid_log = 0.0;
+    const double now = monotonic_seconds();
+    if (now - last_invalid_log >= 5.0) {
+      LOG_WARN("FPS sampler has no valid native sample tid=%s pid=%d ring=%d global=%d scanout=%d dce_open=%d dce_unavailable=%d errno=%d",
+               title_id.c_str(), static_cast<int>(state.pid),
+               input.ring_ok ? 1 : 0, input.global_ok ? 1 : 0,
+               input.scanout_ok ? 1 : 0, state.dce.is_open() ? 1 : 0,
+               state.dce.unavailable() ? 1 : 0, state.dce.last_errno());
+      last_invalid_log = now;
+    }
     publish_invalid(static_cast<int>(state.pid), title_id.c_str());
+  }
 }
 
 void *fps_sampler_thread(void *) {
-  (void)onion::fps::publish_open();
+  const bool sample_file_ready = onion::fps::publish_open();
+  LOG_INFO("FPS sampler started sample_file=%s ready=%d enabled_marker=%s",
+           ONION_SYSTEM_TMP_FPS_SAMPLE, sample_file_ready ? 1 : 0,
+           kEnabledMarker);
   SamplerState state;
+  bool has_enabled_state = false;
+  bool previous_enabled = false;
+  double last_target_log = 0.0;
 
   for (;;) {
     const bool enabled = access(kEnabledMarker, F_OK) == 0;
+    if (!has_enabled_state || enabled != previous_enabled) {
+      LOG_INFO("FPS sampler setting enabled=%d marker=%s", enabled ? 1 : 0,
+               kEnabledMarker);
+      has_enabled_state = true;
+      previous_enabled = enabled;
+    }
     if (!enabled) {
       /* Keep a live BC hook's state so re-enabling does not patch it twice. */
       publish_invalid();
@@ -200,6 +233,11 @@ void *fps_sampler_thread(void *) {
     std::string title_id;
     int big_app_id = 0;
     if (!Get_Running_App_TID(title_id, big_app_id)) {
+      const double now = monotonic_seconds();
+      if (now - last_target_log >= 5.0) {
+        LOG_INFO("FPS sampler waiting for a running game");
+        last_target_log = now;
+      }
       publish_invalid();
       usleep(250000);
       continue;
@@ -207,12 +245,26 @@ void *fps_sampler_thread(void *) {
 
     const int pid = get_game_pid();
     if (pid <= 0) {
+      const double now = monotonic_seconds();
+      if (now - last_target_log >= 5.0) {
+        LOG_WARN("FPS sampler found title=%s app_id=%d but no game pid",
+                 title_id.c_str(), big_app_id);
+        last_target_log = now;
+      }
       publish_invalid();
       usleep(250000);
       continue;
     }
-    if (pid != state.pid || title_id != state.title_id)
+    if (pid != state.pid || title_id != state.title_id) {
       state.reset_target(pid, title_id);
+      LOG_INFO("FPS sampler target tid=%s app_id=%d pid=%d type=%s",
+               title_id.c_str(), big_app_id, pid,
+               onion::fps::is_ps4_bc_title(title_id.c_str())
+                   ? "PS4 BC"
+                   : (onion::fps::is_ps5_native_title(title_id.c_str())
+                          ? "PS5 native"
+                          : "unsupported"));
+    }
 
     if (onion::fps::is_ps4_bc_title(title_id.c_str()))
       sample_bc(state, title_id);

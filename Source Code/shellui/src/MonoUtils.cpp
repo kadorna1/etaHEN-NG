@@ -582,7 +582,7 @@ bool LoadSettings()
 	  const char* overlay_fps = ini_parser_get(&parser, "Settings.overlay_fps", "0");
 	  const char* overlay_fps_style = ini_parser_get(&parser, "Settings.overlay_fps_style", "");
 	  const char* overlay_ip = ini_parser_get(&parser, "Settings.overlay_ip", "0");
-	  const char* overlay_position = ini_parser_get(&parser, "Settings.Overlay_pos", "0"); // 0: Top-Left, 1: Top-Right, 2: Bottom-Left, 3: Bottom-Right
+	  const char* overlay_position = ini_parser_get(&parser, "Settings.Overlay_pos", "0"); // 0: Top-Left, 1: Top-Right, 2: Bottom-Left, 3: Bottom-Right, 4: Top-Center
 	  const char* overlay_kstuff = ini_parser_get(&parser, "Settings.overlay_kstuff", "0");
     const char* enable_kstuff_on_close = ini_parser_get(&parser, "Settings.enable_kstuff_on_close", "0");
     const char* id_pause_kstuff_on_open = ini_parser_get(&parser, "Settings.pause_kstuff_on_open", "0");
@@ -641,6 +641,10 @@ bool LoadSettings()
 	} else {
 	  unlink("/system_tmp/onionhen_fps_enabled");
 	}
+	shellui_log("[FPS] loaded style=%d eta_marker=%d onion_marker=%d",
+	            global_conf.overlay_fps_style,
+	            if_exists("/system_tmp/fps_enabled") ? 1 : 0,
+	            if_exists("/system_tmp/onionhen_fps_enabled") ? 1 : 0);
 	global_conf.overlay_ip = overlay_ip ? atoi(overlay_ip) : 0;
 
     //apply ovelay pos  values
@@ -657,62 +661,12 @@ bool LoadSettings()
     global_conf.games_shortcut_opt = games_shortcut_opt ? (Games_Shortcut)atoi(games_shortcut_opt) : GAMES_SC_OFF;
     global_conf.kstuff_shortcut_opt = kstuff_shortcut_opt ? (Kstuff_Shortcut)atoi(kstuff_shortcut_opt) : KSTUFF_SC_OFF;
 
-    global_conf.overlay_pos = overlay_position ? (overlay_positions)atoi(overlay_position) : OVERLAY_POS_TOP_LEFT;
-
-
-
-    if (global_conf.overlay_pos == OVERLAY_POS_TOP_LEFT) {
-        global_conf.overlay_fps_x = 10.0f;
-        global_conf.overlay_fps_y = 10.0f;
-
-        global_conf.overlay_gpu_x = 10.0f;
-        global_conf.overlay_gpu_y = 35.0f;
-
-        global_conf.overlay_cpu_x = 10.0f;
-        global_conf.overlay_cpu_y = 60.0f;
-
-        global_conf.overlay_ram_x = 10.0f;
-        global_conf.overlay_ram_y = 85.0f;
-
-        global_conf.overlay_ip_x = 10.0f;
-        global_conf.overlay_ip_y = 110.0f;
-    }
-    else if (global_conf.overlay_pos == OVERLAY_POS_BOTTOM_LEFT) {
-        global_conf.overlay_ram_x = 10.0f;
-        global_conf.overlay_ram_y = 970.0f;
-        global_conf.overlay_cpu_x = 10.0f;
-        global_conf.overlay_cpu_y = 990.0f;
-        global_conf.overlay_gpu_x = 10.0f;
-        global_conf.overlay_gpu_y = 1010.0f;
-        global_conf.overlay_fps_x = 10.0f;
-        global_conf.overlay_fps_y = 1030.0f;
-        global_conf.overlay_ip_x = 10.0f;
-        global_conf.overlay_ip_y = 1050.0f;
-    }
-    else if (global_conf.overlay_pos == OVERLAY_POS_TOP_RIGHT) {
-        global_conf.overlay_fps_x = 1720.0f;
-        global_conf.overlay_fps_y = 10.0f;
-        global_conf.overlay_gpu_x = 1720.0f;
-        global_conf.overlay_gpu_y = 35.0f;
-        global_conf.overlay_cpu_x = 1720.0f;
-        global_conf.overlay_cpu_y = 60.0f;
-        global_conf.overlay_ram_x = 1720.0f;
-        global_conf.overlay_ram_y = 85.0f;
-        global_conf.overlay_ip_x = 1670.0f;
-        global_conf.overlay_ip_y = 110.0f;
-    }
-    else if (global_conf.overlay_pos == OVERLAY_POS_BOTTOM_RIGHT) {
-        global_conf.overlay_ram_x = 1720.0f;
-        global_conf.overlay_ram_y = 970.0f;
-        global_conf.overlay_cpu_x = 1720.0f;
-        global_conf.overlay_cpu_y = 990.0f;
-        global_conf.overlay_gpu_x = 1720.0f;
-        global_conf.overlay_gpu_y = 1010.0f;
-        global_conf.overlay_fps_x = 1720.0f;
-        global_conf.overlay_fps_y = 1030.0f;
-        global_conf.overlay_ip_x = 1670.0f;
-        global_conf.overlay_ip_y = 1050.0f;
-    }
+    int overlay_position_value = overlay_position ? atoi(overlay_position) : 0;
+    if (overlay_position_value < OVERLAY_POS_TOP_LEFT ||
+        overlay_position_value > OVERLAY_POS_TOP_CENTER)
+        overlay_position_value = OVERLAY_POS_TOP_LEFT;
+    global_conf.overlay_pos = static_cast<overlay_positions>(overlay_position_value);
+    apply_overlay_layout(global_conf);
 
 
     // global_conf.FTP = FTP;

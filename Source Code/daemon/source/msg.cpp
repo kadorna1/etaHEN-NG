@@ -425,6 +425,7 @@ void LoadSettings() {
     if (global_conf.overlay_fps_style < 0 || global_conf.overlay_fps_style > 2)
       global_conf.overlay_fps_style = 0;
     global_conf.overlay_fps = global_conf.overlay_fps_style != 0;
+    etaHEN_log("FPS style loaded: %d", global_conf.overlay_fps_style);
     global_conf.libhijacker_cheats =
       libhijacker_cheats_str ? atoi(libhijacker_cheats_str) : 0;
     global_conf.PS5Debug = PS5Debug_str ? atoi(PS5Debug_str) : 0;
