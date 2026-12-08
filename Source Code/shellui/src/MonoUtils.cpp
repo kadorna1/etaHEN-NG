@@ -1252,7 +1252,7 @@ bool Get_Running_App_TID(std::string &title_id, int &BigAppid)
 bool touch_file(const char *destfile)
 {
 	int fd = open(destfile, O_WRONLY | O_CREAT | O_TRUNC, 0777);
-	if (fd > 0)
+	if (fd >= 0)
 	{
 		close(fd);
 		return true;

@@ -9,8 +9,6 @@
 
 #include "settings_bundle_patch.h"
 
-#include "elf/nid/sha1.hpp"
-
 #include <stdint.h>
 #include <string.h>
 
@@ -146,12 +144,98 @@ int replace_first(HbcView hbc, const unsigned char *needle,
   return 0;
 }
 
+uint32_t rotate_left(uint32_t value, unsigned amount) {
+  return (value << amount) | (value >> (32 - amount));
+}
+
+uint32_t read_u32be(const unsigned char *data) {
+  return (static_cast<uint32_t>(data[0]) << 24) |
+         (static_cast<uint32_t>(data[1]) << 16) |
+         (static_cast<uint32_t>(data[2]) << 8) |
+         static_cast<uint32_t>(data[3]);
+}
+
+void sha1_transform(uint32_t state[5], const unsigned char block[64]) {
+  uint32_t words[80];
+  for (unsigned i = 0; i < 16; ++i)
+    words[i] = read_u32be(block + i * 4);
+  for (unsigned i = 16; i < 80; ++i)
+    words[i] = rotate_left(words[i - 3] ^ words[i - 8] ^ words[i - 14] ^
+                               words[i - 16],
+                           1);
+
+  uint32_t a = state[0];
+  uint32_t b = state[1];
+  uint32_t c = state[2];
+  uint32_t d = state[3];
+  uint32_t e = state[4];
+  for (unsigned i = 0; i < 80; ++i) {
+    uint32_t f;
+    uint32_t k;
+    if (i < 20) {
+      f = (b & c) | ((~b) & d);
+      k = 0x5a827999u;
+    } else if (i < 40) {
+      f = b ^ c ^ d;
+      k = 0x6ed9eba1u;
+    } else if (i < 60) {
+      f = (b & c) | (b & d) | (c & d);
+      k = 0x8f1bbcdcu;
+    } else {
+      f = b ^ c ^ d;
+      k = 0xca62c1d6u;
+    }
+    const uint32_t temp = rotate_left(a, 5) + f + e + k + words[i];
+    e = d;
+    d = c;
+    c = rotate_left(b, 30);
+    b = a;
+    a = temp;
+  }
+  state[0] += a;
+  state[1] += b;
+  state[2] += c;
+  state[3] += d;
+  state[4] += e;
+}
+
+void sha1_digest(const unsigned char *data, size_t length,
+                 unsigned char digest[kHbcFooterSha1Size]) {
+  uint32_t state[5] = {0x67452301u, 0xefcdab89u, 0x98badcfeu,
+                       0x10325476u, 0xc3d2e1f0u};
+  size_t offset = 0;
+  while (length - offset >= 64) {
+    sha1_transform(state, data + offset);
+    offset += 64;
+  }
+
+  unsigned char tail[128] = {};
+  const size_t remaining = length - offset;
+  if (remaining)
+    memcpy(tail, data + offset, remaining);
+  tail[remaining] = 0x80;
+  const size_t padded_size = remaining < 56 ? 64 : 128;
+  const uint64_t bit_length = static_cast<uint64_t>(length) * 8;
+  for (unsigned i = 0; i < 8; ++i)
+    tail[padded_size - 1 - i] =
+        static_cast<unsigned char>(bit_length >> (i * 8));
+  sha1_transform(state, tail);
+  if (padded_size == 128)
+    sha1_transform(state, tail + 64);
+
+  for (unsigned i = 0; i < 5; ++i) {
+    digest[i * 4] = static_cast<unsigned char>(state[i] >> 24);
+    digest[i * 4 + 1] = static_cast<unsigned char>(state[i] >> 16);
+    digest[i * 4 + 2] = static_cast<unsigned char>(state[i] >> 8);
+    digest[i * 4 + 3] = static_cast<unsigned char>(state[i]);
+  }
+}
+
 void update_footer_sha1(const HbcView &hbc, size_t file_length) {
   const size_t footer_offset = file_length - kHbcFooterSha1Size;
-  SHA1_CTX context;
-  SHA1Init(&context);
-  SHA1Update(&context, hbc.data, static_cast<uint32_t>(footer_offset));
-  SHA1Final(hbc.data + footer_offset, &context);
+  unsigned char digest[kHbcFooterSha1Size];
+  sha1_digest(hbc.data, footer_offset, digest);
+  memcpy(hbc.data + footer_offset, digest, sizeof(digest));
 }
 
 } // namespace

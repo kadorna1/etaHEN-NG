@@ -67,13 +67,21 @@ void publish_close() {
 void publish(const OnionFpsSample &sample) {
   if (!publish_open())
     return;
-  const uint32_t seq = g_map->seq;
-  __atomic_store_n(&g_map->seq, seq + 1u, __ATOMIC_RELEASE);
+  uint32_t seq = __atomic_load_n(&g_map->seq, __ATOMIC_RELAXED);
+  if (seq & 1u)
+    ++seq;
+  const uint32_t odd_seq = seq + 1u;
+  const uint32_t even_seq = seq + 2u;
+  __atomic_store_n(&g_map->seq, odd_seq, __ATOMIC_RELEASE);
   OnionFpsSample tmp = sample;
   tmp.magic = ONION_FPS_MAGIC;
-  tmp.seq = seq + 2u;
-  std::memcpy(static_cast<void *>(g_map), &tmp, sizeof(tmp));
-  __atomic_store_n(&g_map->seq, seq + 2u, __ATOMIC_RELEASE);
+  std::memcpy(static_cast<void *>(g_map), &tmp,
+              offsetof(OnionFpsSample, seq));
+  const size_t after_seq = offsetof(OnionFpsSample, seq) + sizeof(tmp.seq);
+  std::memcpy(reinterpret_cast<unsigned char *>(g_map) + after_seq,
+              reinterpret_cast<const unsigned char *>(&tmp) + after_seq,
+              sizeof(tmp) - after_seq);
+  __atomic_store_n(&g_map->seq, even_seq, __ATOMIC_RELEASE);
 }
 
 } // namespace fps

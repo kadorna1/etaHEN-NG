@@ -279,44 +279,6 @@ void calc_usage(unsigned int idle_tid[8], thread_usages* cur, thread_usages* pre
 extern bool app_launched;
 
 
-class AtomicString {
-    mutable std::mutex mtx;
-    std::string value;
-
-public:
-    void store(const std::string& str) {
-        std::lock_guard<std::mutex> lock(mtx);
-        value = str;
-    }
-
-    std::string load() const {
-        std::lock_guard<std::mutex> lock(mtx);
-        return value;
-    }
-};
-
-void* search_bytes(const void* haystack, size_t haystack_len,
-    const void* needle, size_t needle_len){
-
-    if (needle_len == 0 || needle_len > haystack_len) {
-        return NULL;
-
-    }
-
-    const unsigned char* h = (const unsigned char*)haystack;
-    const unsigned char* n = (const unsigned char*)needle;
-
-
-    for (size_t i = 0; i <= haystack_len - needle_len; i++) {
-        if (memcmp(&h[i], n, needle_len) == 0) {
-            return (void*)&h[i];
-
-        }
-    }
-
-    return NULL;
-
-}
 void ShellHexDump(const void* data, size_t size) {
     const unsigned char* byteData = static_cast<const unsigned char*>(data);
     char line[256];
@@ -351,50 +313,6 @@ void ShellHexDump(const void* data, size_t size) {
         shellui_log(line);
     }
 }
-AtomicString fps_string;
-ssize_t(*read_orig)(int fd, void *buf, size_t count) = nullptr;
-ssize_t read_hook(int fd, void* buf, size_t count) {
-    ssize_t ret = read_orig(fd, buf, count);
-    if (ret > 0 && buf && count >= 64) {
-        size_t bytes_read = static_cast<size_t>(ret);
-        if (bytes_read > count)
-            bytes_read = count;
-        void* found = search_bytes(buf, bytes_read, "FPS", 3);
-        if (count >= 4096 && !found) {
-            static unsigned int read_probes = 0;
-            if (read_probes++ < 4)
-                shellui_log("[FPS-etaHEN] read probe requested=%zu returned=%zu token=0",
-                            count, bytes_read);
-        }
-        if (found) {
-            const char* fps_ptr = static_cast<const char*>(found) + 3;
-            const char* end = static_cast<const char*>(buf) + bytes_read;
-            while (fps_ptr < end &&
-                   !isdigit(static_cast<unsigned char>(*fps_ptr))) {
-                fps_ptr++;
-            }
-
-            std::string fps_value;
-            while (fps_ptr < end && fps_value.size() < 15 &&
-                   (isdigit(static_cast<unsigned char>(*fps_ptr)) ||
-                    *fps_ptr == '.')) {
-                fps_value.push_back(*fps_ptr);
-                fps_ptr++;
-            }
-
-            if (!fps_value.empty()) {
-                fps_string.store(fps_value);
-                static unsigned int logged_samples = 0;
-                if (logged_samples++ < 3)
-                    shellui_log("[FPS-etaHEN] captured value=%s bytes=%zu",
-                                fps_value.c_str(), bytes_read);
-            }
-            return -1;
-        }
-    }
-    return ret;
-}
-
 int get_ip_address(char* ip_address);
 void OnRender_Hook(MonoObject* instance)
 {
@@ -425,12 +343,6 @@ void OnRender_Hook(MonoObject* instance)
 
     if (!Do_Once)
     {
-#if 1
-        fps_string.store("LOADING");
-#else
-        fps_string.store("NOT SUPPORTED IN THIS BUILD");
-#endif
-	//	shellui_log("string %s", fps_string.load().c_str());
         int Thread_Count = 3072;
         if (!sceKernelGetCpuUsage((Proc_Stats*)&Stat_Data, (int*)&Thread_Count) && Thread_Count > 0)
         {
@@ -554,30 +466,40 @@ void OnRender_Hook(MonoObject* instance)
             Set_Property(mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label"), ram_value, "Text", mono_string_new(Root_Domain, RAM_STR));
 		}
         if (global_conf.overlay_fps) {
-            // Update FPS value
-            std::string current_fps = fps_string.load();
-            if (global_conf.overlay_fps_style == 2) {
-                OnionFpsSample sample{};
-                if (onion_fps_read(&sample) == 0 && sample.fps >= 1.0f) {
-                    char formatted[16];
-                    if (sample.fps >= 100.0f)
-                        snprintf(formatted, sizeof(formatted), "%.0f", sample.fps);
-                    else
-                        snprintf(formatted, sizeof(formatted), "%.1f", sample.fps);
-                    current_fps = formatted;
-                    static unsigned int onion_reader_samples = 0;
-                    if (onion_reader_samples++ < 3)
-                        shellui_log("[FPS-OnionHEN] sample pid=%d tid=%s fps=%s source=0x%02x",
-                                    sample.pid, sample.title_id, formatted,
-                                    sample.source);
-                } else {
-                    current_fps = "--";
-                    static unsigned int onion_reader_failures = 0;
-                    if (onion_reader_failures++ % 60 == 0) {
-                        shellui_log("[FPS-OnionHEN] sample unavailable path=%s",
-                                    ONION_SYSTEM_TMP_FPS_SAMPLE);
-                    }
-                }
+            // Each style has its own publisher and sample file. etaHEN's
+            // injected FPS payload cannot be observed through ShellUI's read().
+            std::string current_fps = "--";
+            OnionFpsSample sample{};
+            const bool eta_style = global_conf.overlay_fps_style == 1;
+            const char *sample_path = eta_style ? ETA_SYSTEM_TMP_FPS_SAMPLE
+                                                : ONION_SYSTEM_TMP_FPS_SAMPLE;
+            const int sample_status = eta_style
+                                          ? etahen_fps_read(&sample)
+                                          : onion_fps_read(&sample);
+            if (sample_status == ONION_FPS_READ_OK && sample.fps >= 1.0f) {
+                char formatted[16];
+                if (sample.fps >= 100.0f)
+                    snprintf(formatted, sizeof(formatted), "%.0f", sample.fps);
+                else
+                    snprintf(formatted, sizeof(formatted), "%.1f", sample.fps);
+                current_fps = formatted;
+                static unsigned int eta_reader_samples = 0;
+                static unsigned int onion_reader_samples = 0;
+                unsigned int &logged_samples =
+                    eta_style ? eta_reader_samples : onion_reader_samples;
+                if (logged_samples++ < 3)
+                    shellui_log("[FPS-%s] sample pid=%d tid=%s fps=%s source=0x%02x",
+                                eta_style ? "etaHEN" : "OnionHEN", sample.pid,
+                                sample.title_id, formatted, sample.source);
+            } else {
+                static unsigned int eta_reader_failures = 0;
+                static unsigned int onion_reader_failures = 0;
+                unsigned int &failures =
+                    eta_style ? eta_reader_failures : onion_reader_failures;
+                if (failures++ % 10 == 0)
+                    shellui_log("[FPS-%s] sample unavailable path=%s status=%d",
+                                eta_style ? "etaHEN" : "OnionHEN", sample_path,
+                                sample_status);
             }
             fps_value = Invoke<MonoObject*>(pui_img, mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Widget"), Get_Property<MonoObject*>(pui_img, "Sce.PlayStation.PUI.UI2", "Scene", Game, "RootWidget"), "FindWidgetByName", mono_string_new(Root_Domain, "id_fps_value"));
             Set_Property(mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label"), fps_value, "Text", mono_string_new(Root_Domain, current_fps.c_str()));
@@ -1151,14 +1073,6 @@ int main(int argc, char const *argv[]) {
       notify("Failed to find sceRegMgrGetInt");
       return -1;
 	}
-
-#if 1
-	read_orig = (ssize_t(*)(int fd, void *buf, size_t count)) DetourFunction((uintptr_t)read, (void*)&read_hook);
-    if (!read_orig) {
-      notify("Failed to detour read func");
-      return -1;
-	}
-#endif
 
     void* createJson_addr =  DetourFunction(Get_Address_of_Method(ReactNativeShellAppReactNativeShellApp_img, "ReactNative.Modules.ShellUI.HomeUI", "OptionMenu", "createJson", 8), (void * )&createJson_hook);
     createJson = (void( * )(MonoObject *, MonoObject * , MonoString * , MonoString * , MonoString * , MonoString * , MonoString * , MonoObject * , bool)) createJson_addr;

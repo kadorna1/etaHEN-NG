@@ -24,6 +24,12 @@ along with this program; see the file COPYING. If not, see
 #include <iostream>
 #include "webserver.hpp"
 #include <chrono>
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
+#include <onion/fps_sample.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
 
 #include <unistd.h>
 #include <util.hpp>
@@ -71,6 +77,81 @@ extern "C" {
 }
 
 static int frame_count = 0;
+
+namespace {
+
+OnionFpsSample *eta_fps_sample_map = nullptr;
+bool eta_fps_sample_error_logged = false;
+
+bool open_eta_fps_sample() {
+    if (eta_fps_sample_map && eta_fps_sample_map != MAP_FAILED)
+        return true;
+
+    (void)mkdir("/system_tmp/etahen", 0777);
+    const int fd = open(ETA_SYSTEM_TMP_FPS_SAMPLE, O_RDWR | O_CREAT, 0666);
+    if (fd < 0) {
+        if (!eta_fps_sample_error_logged) {
+            klog_printf("[FPS-etaHEN] open %s failed: %s\n",
+                        ETA_SYSTEM_TMP_FPS_SAMPLE, std::strerror(errno));
+            eta_fps_sample_error_logged = true;
+        }
+        return false;
+    }
+    if (ftruncate(fd, ONION_FPS_SAMPLE_BYTES) != 0) {
+        if (!eta_fps_sample_error_logged) {
+            klog_printf("[FPS-etaHEN] ftruncate failed: %s\n",
+                        std::strerror(errno));
+            eta_fps_sample_error_logged = true;
+        }
+        close(fd);
+        return false;
+    }
+    void *mapping = mmap(nullptr, ONION_FPS_SAMPLE_BYTES,
+                         PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    close(fd);
+    if (mapping == MAP_FAILED) {
+        if (!eta_fps_sample_error_logged) {
+            klog_printf("[FPS-etaHEN] mmap failed: %s\n",
+                        std::strerror(errno));
+            eta_fps_sample_error_logged = true;
+        }
+        return false;
+    }
+    eta_fps_sample_map = static_cast<OnionFpsSample *>(mapping);
+    std::memset(eta_fps_sample_map, 0, sizeof(*eta_fps_sample_map));
+    eta_fps_sample_map->magic = ONION_FPS_MAGIC;
+    eta_fps_sample_map->pid = -1;
+    return true;
+}
+
+void publish_eta_fps(double fps) {
+    if (!open_eta_fps_sample())
+        return;
+
+    OnionFpsSample sample{};
+    sample.magic = ONION_FPS_MAGIC;
+    sample.pid = getpid();
+    sample.valid = 1;
+    sample.source = ONION_FPS_SRC_ETAHEN;
+    sample.fps = static_cast<float>(fps);
+    sample.unix_ns = onion_fps_realtime_ns();
+
+    uint32_t seq = __atomic_load_n(&eta_fps_sample_map->seq, __ATOMIC_RELAXED);
+    if (seq & 1u)
+        ++seq;
+    const uint32_t odd_seq = seq + 1u;
+    const uint32_t even_seq = seq + 2u;
+    __atomic_store_n(&eta_fps_sample_map->seq, odd_seq, __ATOMIC_RELEASE);
+    std::memcpy(eta_fps_sample_map, &sample,
+                offsetof(OnionFpsSample, seq));
+    const size_t after_seq = offsetof(OnionFpsSample, seq) + sizeof(sample.seq);
+    std::memcpy(reinterpret_cast<unsigned char *>(eta_fps_sample_map) + after_seq,
+                reinterpret_cast<const unsigned char *>(&sample) + after_seq,
+                sizeof(sample) - after_seq);
+    __atomic_store_n(&eta_fps_sample_map->seq, even_seq, __ATOMIC_RELEASE);
+}
+
+} // namespace
 
 bool touch_file(const char* destfile) {
     static constexpr int FLAGS = 0777;
@@ -131,13 +212,29 @@ void printf_notification(const char* fmt, ...)
 void CalculateAndPrintFPS() {
 	auto current_time = std::chrono::high_resolution_clock::now();
 	static auto last_time = current_time;
+	static auto next_marker_check = std::chrono::high_resolution_clock::time_point::min();
+	static bool enabled = false;
+	if (current_time >= next_marker_check) {
+		const bool marker_enabled = access("/system_tmp/fps_enabled", F_OK) == 0;
+		if (marker_enabled != enabled) {
+			frame_count = 0;
+			last_time = current_time;
+			enabled = marker_enabled;
+		}
+		next_marker_check = current_time + std::chrono::milliseconds(250);
+	}
+	if (!enabled) {
+		frame_count = 0;
+		last_time = current_time;
+		return;
+	}
 	auto delta = std::chrono::duration<double>(current_time - last_time).count();
 	
 	frame_count++;
 
 	if (delta >= 1.0) {
 		double fps = frame_count / delta;
-		// Send FPS
+		publish_eta_fps(fps);
 		printf_notification("FPS %.2f", fps);
 
 		frame_count = 0;

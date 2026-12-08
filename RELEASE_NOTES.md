@@ -10,7 +10,7 @@ etaHEN-NG continues the [LightningMods/etaHEN](https://github.com/LightningMods/
 | Payload and daemon startup | Legacy spawn assumptions and an unsynchronized ShellUI stager | Uses the active libkernel handle, waits for child initialization and the pre-main breakpoint, launches kstuff and etaHEN services through the first-hop loader, runs remote function and syscall stubs on a private stack, and waits for the ShellUI stager's SIGTRAP before restoring its thread state |
 | Firmware support | Existing firmware-specific offsets and ShellUI routes | Uses the kstuff-ng and kernel profiles for supported firmware through 13.60; avoids the unverified legacy ShellCore `/data` patch above 8.20 |
 | Debug Settings | Standard `debug_settings` screen and stock menu label/icon | On 11.00+, fingerprints supported NPXS40008 Hermes bundles before changing the fixed-length menu label to `etaHEN-NG Tools`; routes the entry to `debug_settings_old` and redirects its icon request to the embedded etaHEN-NG image |
-| FPS counter | etaHEN-style counter | Game Overlay Menu selector for Off, etaHEN, or OnionHEN style, using the OnionHEN sampler interface for the latter |
+| FPS counter | etaHEN-style counter | Game Overlay Menu selector for Off, etaHEN, or OnionHEN style, with separate sample feeds for each reader |
 | Paths and assets | Existing system and data paths | Keeps ShellUI file access in its `/user/data` sandbox view, keeps privileged bootstrapper paths in `/data`, and refreshes the launcher image in user data for runtime URI redirection |
 | Branding and credits | etaHEN branding and contributor view | etaHEN-NG project and launcher artwork, post-load welcome toast, Toolbox About page, and contributor credit for kadorna1 |
 
@@ -23,8 +23,9 @@ etaHEN-NG continues the [LightningMods/etaHEN](https://github.com/LightningMods/
 - Added firmware-aware routing from React Native Debug Settings to etaHEN's legacy Toolbox on firmware 11.00 and newer. URI rewriting matches the exact `function` query parameter.
 - Added a guard before ShellCore access for the legacy `/data` sandbox signatures, which are only verified through firmware 8.20.
 - Kept legacy sysentvec pause/resume behind verified firmware profiles. On firmware 11.00+, the UI reports that kstuff-ng has no compatible pause API and avoids changing stale kernel offsets or the saved UI state.
-- Added the three-choice FPS style selector, Top Center overlay position, and OnionHEN FPS sampler integration. The selector now reloads daemon settings, prevents etaHEN's injected counter from starting in OnionHEN mode, and logs sampler state and unavailable sample sources for device diagnosis.
-- Improved the etaHEN FPS notification reader to scan the bytes actually returned by `read()` rather than requiring one fixed request size; open games still need to restart after changing styles.
+- Added the three-choice FPS style selector, Top Center overlay position, and OnionHEN FPS sampler integration. The selector reloads daemon settings and routes etaHEN and OnionHEN through separate shared sample files.
+- Replaced the ShellUI `read()` interception used by the etaHEN FPS field with a sample feed published by the injected FPS payload. The payload now checks the etaHEN style marker while running, so switching to OnionHEN or Off stops new etaHEN FPS notifications even when that payload is already present in the game.
+- Fixed the shared FPS sample seqlock writer so its sequence remains marked as in-progress until the record is fully written. Added reader status codes and logs to identify missing, malformed, or stale sample files.
 - Updated the root project icon and the console launcher image, made the bootstrapper refresh the user-data icon on each start, restored the original startup progress toast, changed the post-load welcome toast to `etaHEN-NG 2.5B AIO HEN By LM & kadorna1` / `Welcome to etaHEN-NG` (with the preview fallback `etaHEN-NG Running`), and added kadorna1 to the Toolbox About page.
 - Updated README and release documentation to distinguish inherited etaHEN features, etaHEN-NG changes, and third-party components.
 

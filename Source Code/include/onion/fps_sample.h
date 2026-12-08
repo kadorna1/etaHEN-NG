@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -21,7 +22,7 @@ extern "C" {
 
 #define ONION_FPS_MAGIC 0x4F465053u /* 'OFPS' */
 #define ONION_FPS_SAMPLE_BYTES 128
-#define ONION_FPS_STALE_NS 2000000000ull /* 2 s */
+#define ONION_FPS_STALE_NS 3000000000ull /* 3 s */
 
 enum OnionFpsSource {
   ONION_FPS_SRC_NONE = 0,
@@ -30,7 +31,21 @@ enum OnionFpsSource {
   ONION_FPS_SRC_GLOBAL = 1u << 2,
   ONION_FPS_SRC_HYBRID = 1u << 3,
   ONION_FPS_SRC_MULTIPASS = 1u << 4,
-  ONION_FPS_SRC_BC = 1u << 5
+  ONION_FPS_SRC_BC = 1u << 5,
+  ONION_FPS_SRC_ETAHEN = 1u << 6
+};
+
+enum OnionFpsReadStatus {
+  ONION_FPS_READ_OK = 0,
+  ONION_FPS_READ_BAD_ARGUMENT = -1,
+  ONION_FPS_READ_OPEN_FAILED = -2,
+  ONION_FPS_READ_STAT_FAILED = -3,
+  ONION_FPS_READ_TOO_SMALL = -4,
+  ONION_FPS_READ_MAP_FAILED = -5,
+  ONION_FPS_READ_SEQLOCK_FAILED = -6,
+  ONION_FPS_READ_BAD_MAGIC = -7,
+  ONION_FPS_READ_INVALID = -8,
+  ONION_FPS_READ_STALE = -9
 };
 
 struct OnionFpsSample {
@@ -70,38 +85,53 @@ static inline int onion_fps_seqlock_load(const volatile struct OnionFpsSample *s
   return -1;
 }
 
-static inline struct OnionFpsSample *onion_fps_map_ro(void) {
-  const int fd = open(ONION_SYSTEM_TMP_FPS_SAMPLE, O_RDONLY);
+static inline int onion_fps_read_path(const char *path,
+                                      struct OnionFpsSample *out) {
+  if (!path || !out)
+    return ONION_FPS_READ_BAD_ARGUMENT;
+  memset(out, 0, sizeof(*out));
+  const int fd = open(path, O_RDONLY);
   if (fd < 0)
-    return (struct OnionFpsSample *)MAP_FAILED;
+    return ONION_FPS_READ_OPEN_FAILED;
+  struct stat st;
+  if (fstat(fd, &st) != 0) {
+    close(fd);
+    return ONION_FPS_READ_STAT_FAILED;
+  }
+  if (st.st_size < ONION_FPS_SAMPLE_BYTES) {
+    close(fd);
+    return ONION_FPS_READ_TOO_SMALL;
+  }
   void *p = mmap(NULL, ONION_FPS_SAMPLE_BYTES, PROT_READ, MAP_SHARED, fd, 0);
   close(fd);
-  return (struct OnionFpsSample *)p;
-}
+  if (p == MAP_FAILED)
+    return ONION_FPS_READ_MAP_FAILED;
 
-static inline int onion_fps_read(struct OnionFpsSample *out) {
-  static struct OnionFpsSample *map;
-  if (!out)
-    return -1;
-  memset(out, 0, sizeof(*out));
-  if (map == NULL || map == (struct OnionFpsSample *)MAP_FAILED) {
-    map = onion_fps_map_ro();
-    if (map == (struct OnionFpsSample *)MAP_FAILED) {
-      map = NULL;
-      return -1;
-    }
-  }
   struct OnionFpsSample local;
-  if (onion_fps_seqlock_load(map, &local) != 0)
-    return -1;
-  if (local.magic != ONION_FPS_MAGIC || !local.valid)
-    return -1;
+  const int load_status =
+      onion_fps_seqlock_load((const volatile struct OnionFpsSample *)p,
+                             &local);
+  munmap(p, ONION_FPS_SAMPLE_BYTES);
+  if (load_status != 0)
+    return ONION_FPS_READ_SEQLOCK_FAILED;
+  if (local.magic != ONION_FPS_MAGIC)
+    return ONION_FPS_READ_BAD_MAGIC;
+  if (!local.valid)
+    return ONION_FPS_READ_INVALID;
   const uint64_t now = onion_fps_realtime_ns();
   if (local.unix_ns == 0 || now < local.unix_ns ||
       now - local.unix_ns > ONION_FPS_STALE_NS)
-    return -1;
+    return ONION_FPS_READ_STALE;
   *out = local;
-  return 0;
+  return ONION_FPS_READ_OK;
+}
+
+static inline int onion_fps_read(struct OnionFpsSample *out) {
+  return onion_fps_read_path(ONION_SYSTEM_TMP_FPS_SAMPLE, out);
+}
+
+static inline int etahen_fps_read(struct OnionFpsSample *out) {
+  return onion_fps_read_path(ETA_SYSTEM_TMP_FPS_SAMPLE, out);
 }
 
 #ifdef __cplusplus

@@ -1252,9 +1252,11 @@ int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
         global_conf.overlay_fps_style = style;
         global_conf.overlay_fps = style != 0;
         if (style == 1) {
-            touch_file("/system_tmp/fps_enabled");
+            if (!touch_file("/system_tmp/fps_enabled"))
+                shellui_log("[FPS] failed to create etaHEN marker");
         } else if (style == 2) {
-            touch_file("/system_tmp/onionhen_fps_enabled");
+            if (!touch_file("/system_tmp/onionhen_fps_enabled"))
+                shellui_log("[FPS] failed to create OnionHEN marker");
         }
         shellui_log("[FPS] selected style=%d eta_marker=%d onion_marker=%d",
                     style, if_exists("/system_tmp/fps_enabled") ? 1 : 0,
