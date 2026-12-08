@@ -72,6 +72,12 @@ void init_remote_function_pointers(pid_t pid)
 
 int inject_elf(struct proc* proc, void* elf)
 {   
+    if (!proc || proc->pid <= 1 || !elf) {
+        klog_printf("[libNineS] invalid injection args proc=%p elf=%p\n", proc, elf);
+        return false;
+    }
+
+    klog_printf("[libNineS] injecting ShellUI payload into pid %d\n", proc->pid);
     klog_puts("[+] Elevating injector...[+]");
 
     set_ucred_to_debugger();
@@ -91,17 +97,31 @@ int inject_elf(struct proc* proc, void* elf)
 
     init_remote_function_pointers(proc->pid);
 
+    if (remote_malloc <= 0 || remote_pthread_create <= 0) {
+        klog_printf("[libNineS] remote function resolution failed: malloc=%#lx pthread_create=%#lx\n",
+                    (unsigned long)remote_malloc,
+                    (unsigned long)remote_pthread_create);
+        status = false;
+        goto detach;
+    }
+
     klog_printf("[+] Loading ELF on %d...[+]\n", proc->pid);
     intptr_t entry = elfldr_load(proc->pid, (uint8_t*) elf);
 
     if (entry <= 0)
     {
         klog_printf("[-] Failed to load ELF! [-]\n");
+        status = false;
         goto detach;
     }
 
     intptr_t args = elfldr_payload_args(proc->pid);
     klog_printf("[+] ELF entrypoint: %#02lx [+]\n[+] Payload Args: %#02lx [+]\n", entry, args);
+    if (args <= 0) {
+        klog_puts("[-] Failed to allocate payload arguments! [-]");
+        status = false;
+        goto detach;
+    }
 
     //  
     // Copy shellcode thread parameters & boot code
@@ -112,38 +132,69 @@ int inject_elf(struct proc* proc, void* elf)
 
     uint64_t bootstrap = pt_mmap(proc->pid, 0, shellcode_size, PROT_READ|PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
     
-    if (!bootstrap)
+    if (!bootstrap || bootstrap == (uint64_t)-1)
     {
         klog_printf("Unable to allocate bootstrap code, injection aborted!\n");
+        status = false;
         goto detach;
     } 
 
     //
     // Make it executable
     //
-    kernel_mprotect(proc->pid, bootstrap, shellcode_size, PROT_EXEC|PROT_WRITE|PROT_READ);
-    pt_copyin(proc->pid, stager, bootstrap, shellcode_size);
+    if (kernel_mprotect(proc->pid, bootstrap, shellcode_size,
+                        PROT_EXEC|PROT_WRITE|PROT_READ) != 0) {
+        klog_printf("[libNineS] bootstrap mprotect failed at %#lx\n",
+                    (unsigned long)bootstrap);
+        status = false;
+        goto detach;
+    }
+    if (pt_copyin(proc->pid, stager, bootstrap, shellcode_size) != 0) {
+        klog_printf("[libNineS] bootstrap copyin failed at %#lx\n",
+                    (unsigned long)bootstrap);
+        status = false;
+        goto detach;
+    }
 
     klog_printf("[+] Bootstrap code allocated at %#02lx [+]\n", bootstrap);
     //
     // Write the sce functions data
     //
     sce_ptr_mem = pt_mmap(proc->pid, 0, sizeof(sce_functions), PROT_READ|PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
-    pt_copyin(proc->pid, &sce_functions, sce_ptr_mem, sizeof(SCEFunctions));
+    if (!sce_ptr_mem || sce_ptr_mem == (uint64_t)-1) {
+        klog_puts("[libNineS] failed to allocate SCE function table");
+        status = false;
+        goto detach;
+    }
+    if (pt_copyin(proc->pid, &sce_functions, sce_ptr_mem, sizeof(SCEFunctions)) != 0) {
+        klog_puts("[libNineS] failed to write SCE function table");
+        status = false;
+        goto detach;
+    }
 
     klog_puts("[+] Triggering entrypoint... [+]");
     //
     // Call until hit a breakpoint
     //
-    pt_call2(proc->pid, bootstrap, sce_ptr_mem);
+    long stager_result = pt_call2(proc->pid, bootstrap, sce_ptr_mem);
+    if (stager_result != 0) {
+        klog_printf("[libNineS] stager pthread_create returned %ld\n", stager_result);
+        status = false;
+    }
 
 detach:
-    pt_detach(proc->pid, 0);
+    if (pt_detach(proc->pid, 0) != 0) {
+        klog_printf("[libNineS] failed to detach from pid %d\n", proc->pid);
+        status = false;
+    } else {
+        attached = false;
+    }
 
     klog_puts("[+] ELF injection finished! [+]");
 
     klog_puts("[+] Detached [+]");
 exit:
+    klog_printf("[libNineS] injection result=%d pid=%d\n", status, proc->pid);
     return status;
 
 }

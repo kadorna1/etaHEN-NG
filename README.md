@@ -55,6 +55,7 @@ Port: XXXX
 ## Features
  - ★ etaHEN toolbox (debug settings replacement)
  - etaHEN-NG port with kstuff-ng v1.04 integration for supported firmware through 13.60
+ - Firmware-aware ShellUI injection that waits for the remote stager before resuming the shell thread
  - React Native Debug Settings routing to the legacy Toolbox on firmware 11.00 and newer
  - FPS style selector: Off, etaHEN, or OnionHEN
  - Custom etaHEN [Plugins](https://github.com/LightningMods/etaHEN-SDK/tree/main/Plugin_samples)
@@ -249,7 +250,7 @@ int main()
 ```
 
 ## Contributors
-- [kadorna1](https://github.com/kadorna1) — etaHEN-NG firmware port, kstuff-ng integration, ShellUI compatibility, and FPS style integration
+- [kadorna1](https://github.com/kadorna1) — etaHEN-NG firmware port, kstuff-ng integration, ShellUI compatibility and injection synchronization, branding, and FPS style integration
 - [John Tornblom / PS5-Payload-dev](https://github.com/john-tornblom)
 - [Buzzer](https://github.com/buzzer-re)
 - [sleirsgoevy](https://github.com/sleirsgoevy)

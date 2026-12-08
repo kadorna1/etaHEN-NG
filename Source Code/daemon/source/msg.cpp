@@ -1018,16 +1018,22 @@ bool cmd_enable_toolbox(){
     }
 
     if (!Inject_Toolbox(pid, shellui_elf_start)) {
+      etaHEN_log("[Toolbox] ShellUI injection failed for pid %d", pid);
       pause_resume_kstuff();
       ForceKillProc(pid);
       notify(true, "Failed to inject toolbox");
       return false;
     }
 
+    // kadorna1: record the injection PID and readiness handshake outcome in
+    // etaHEN.log so a missed ShellUI startup marker can be diagnosed remotely.
+    etaHEN_log("[Toolbox] ShellUI injector returned success for pid %d; waiting for readiness", pid);
+
     while (!if_exists("/system_tmp/toolbox_online")) {
       etaHEN_log("waiting for toolbox to start");
       sleep(1);
       if(++wait >= 15){
+        etaHEN_log("[Toolbox] readiness marker timed out after %d seconds for ShellUI pid %d", wait, pid);
         ForceKillProc(pid);
         pause_resume_kstuff();
         notify(true, "Failed to load the etaHEN toolbox");
@@ -1035,6 +1041,7 @@ bool cmd_enable_toolbox(){
       }
     }
     unlink("/system_tmp/toolbox_online");
+    etaHEN_log("[Toolbox] readiness marker received after %d seconds for ShellUI pid %d", wait, pid);
 
     return true;
 }

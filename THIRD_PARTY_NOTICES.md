@@ -6,7 +6,8 @@ etaHEN-NG is based on the LightningMods etaHEN project. Original copyright notic
 
 - **etaHEN** — LightningMods, [LightningMods/etaHEN](https://github.com/LightningMods/etaHEN). The original code remains under its upstream GPL-3.0-or-later terms and retains its file-level notices.
 - **kstuff-ng v1.04** — EchoStretch, [EchoStretch/kstuff-ng](https://github.com/EchoStretch/kstuff-ng). The upstream ELF is embedded by etaHEN-NG; the upstream GPL-3.0 license is available in the kstuff-ng source repository. etaHEN-NG's loader and integration patches are by kadorna1.
-- **PS5 ELF loader code** — John Törnblom, [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk) and the ELF-loader notices in `Source Code/libelfldr`, `Source Code/bootstrapper`, and `Source Code/unpacker`. Preserve the notices and GPL terms in those files.
+- **PS5 ELF loader and ptrace injector base** — John Törnblom, [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk), and the file-level notices in `Source Code/libelfldr`, `Source Code/libNineS`, `Source Code/bootstrapper`, and `Source Code/unpacker`. Preserve the notices and GPL terms in those files.
+- **ShellUI ptrace synchronization** — the private-stack and wait-for-SIGTRAP approach is adapted from [kadorna1/OnionHEN-NG](https://github.com/kadorna1/onionHEN-NG); its source comment retains the `kylin-core` attribution for the safety rationale. The etaHEN integration and error-propagation changes are by kadorna1.
 - **OnionHEN FPS sampling interface and visual style** — OnionHEN/LightningMods, adapted from the [kadorna1 OnionHEN-NG fork](https://github.com/kadorna1/onionHEN-NG). The etaHEN-NG FPS-style integration is by kadorna1; the original OnionHEN copyright notice is retained in the sampler files.
 - **HDE64 disassembler** — Vyacheslav Patkov; file-level copyright notice is retained in the relevant FPS code.
 
