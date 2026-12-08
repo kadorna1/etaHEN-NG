@@ -8,6 +8,7 @@
 #include <onion/fps_dce.hpp>
 #include <onion/fps_formula.hpp>
 #include <onion/fps_publish.hpp>
+#include <onion/log.h>
 
 #include <atomic>
 #include <cstdio>
