@@ -97,12 +97,16 @@ int inject_elf(struct proc* proc, void* elf)
 
     init_remote_function_pointers(proc->pid);
 
-    if (remote_malloc <= 0 || remote_pthread_create <= 0) {
-        klog_printf("[libNineS] remote function resolution failed: malloc=%#lx pthread_create=%#lx\n",
-                    (unsigned long)remote_malloc,
+    if (remote_pthread_create <= 0) {
+        klog_printf("[libNineS] required remote function resolution failed: pthread_create=%#lx\n",
                     (unsigned long)remote_pthread_create);
         status = false;
         goto detach;
+    }
+    if (remote_malloc <= 0) {
+        // ELF injection allocates target memory through pt_mmap; malloc is
+        // only needed by the separate legacy remote-library helper.
+        klog_puts("[libNineS] ShellUI malloc is unavailable; continuing with ELF injection");
     }
 
     klog_printf("[+] Loading ELF on %d...[+]\n", proc->pid);
@@ -204,6 +208,12 @@ exit:
 //
 module_info_t* load_remote_library(pid_t pid, const char* library_path, const char* library_name)
 {
+    if (remote_malloc <= 0 || !library_path || !library_name) {
+        klog_printf("[libNineS] remote library load unavailable: malloc=%#lx path=%p name=%p\n",
+                    (unsigned long)remote_malloc, library_path, library_name);
+        return NULL;
+    }
+
     if (!attached)
     {
         if (pt_attach(pid) < 0)
@@ -259,6 +269,14 @@ module_info_t* load_remote_library(pid_t pid, const char* library_path, const ch
 
 int create_remote_thread(pid_t pid, uintptr_t target_address, uintptr_t parameters)
 {
+    if (remote_malloc <= 0 || remote_pthread_create <= 0 || !target_address) {
+        klog_printf("[libNineS] remote thread creation unavailable: malloc=%#lx pthread_create=%#lx target=%#lx\n",
+                    (unsigned long)remote_malloc,
+                    (unsigned long)remote_pthread_create,
+                    (unsigned long)target_address);
+        return false;
+    }
+
     if (!attached)
     {
         if (pt_attach(pid) < 0)

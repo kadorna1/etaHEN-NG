@@ -55,7 +55,7 @@ Port: XXXX
 ## Features
  - ★ etaHEN toolbox (debug settings replacement)
  - etaHEN-NG port with kstuff-ng v1.04 integration for supported firmware through 13.60
- - Firmware-aware ShellUI injection that waits for the remote stager before resuming the shell thread
+ - Firmware-aware ShellUI injection that uses a private stack for remote calls and waits for the stager before resuming the shell thread
  - React Native Debug Settings routing to the legacy Toolbox on firmware 11.00 and newer
  - FPS style selector: Off, etaHEN, or OnionHEN
  - Custom etaHEN [Plugins](https://github.com/LightningMods/etaHEN-SDK/tree/main/Plugin_samples)
