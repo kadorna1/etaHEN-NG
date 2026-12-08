@@ -15,6 +15,7 @@ along with this program; see the file COPYING. If not, see
 <http://www.gnu.org/licenses/>.  */
 
 #include <elf.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <signal.h>
@@ -38,6 +39,7 @@ along with this program; see the file COPYING. If not, see
 
 #include <ps5/kernel.h>
 #include <ps5/mdbg.h>
+#include <ps5/klog.h>
 
 #include "elfldr.h"
 #include "pt.h"
@@ -654,28 +656,39 @@ elfldr_exec(pid_t pid, uint8_t* elf) {
   uint8_t privcaps[16] = {0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,
                           0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff};
   uint8_t orgcaps[16];
+  int rc;
 
-  if(kernel_get_ucred_caps(pid, orgcaps)) {
+  if((rc = kernel_get_ucred_caps(pid, orgcaps))) {
     puts("kernel_get_ucred_caps failed");
+    klog_printf("elfldr_exec: kernel_get_ucred_caps failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
     return -1;
   }
-  if(kernel_set_ucred_caps(pid, privcaps)) {
+  if((rc = kernel_set_ucred_caps(pid, privcaps))) {
     puts("kernel_set_ucred_caps failed");
+    klog_printf("elfldr_exec: kernel_set_ucred_caps(privileged) failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
     return -1;
   }
 
-  if(elfldr_prepare_exec(pid, elf)) {
+  if((rc = elfldr_prepare_exec(pid, elf))) {
     puts("elfldr_prepare_exec failed");
+    klog_printf("elfldr_exec: elfldr_prepare_exec failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
     return -1;
   }
 
-  if(kernel_set_ucred_caps(pid, orgcaps)) {
+  if((rc = kernel_set_ucred_caps(pid, orgcaps))) {
     puts("kernel_set_ucred_caps failed");
+    klog_printf("elfldr_exec: kernel_set_ucred_caps(restore) failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
     return -1;
   }
 
-  if(pt_detach(pid, 0)) {
+  if((rc = pt_detach(pid, 0))) {
     perror("pt_detach");
+    klog_printf("elfldr_exec: pt_detach failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
     return -1;
   }
 
@@ -692,69 +705,115 @@ elfldr_spawn(const char* cwd, int stdio, uint8_t* elf, const char* name) {
   intptr_t brkpoint;
   uint8_t orginstr;
   pid_t pid = -1;
+  pid_t waited;
+  int rc;
+  int wait_status = 0;
   char* argv[] = { (char*)"Spawner", NULL };
 
-  if(sceKernelSpawn(&pid, 1, SceSpZeroConf, 0, argv)) {
+  if((rc = sceKernelSpawn(&pid, 1, SceSpZeroConf, 0, argv))) {
     perror("sceKernelSpawn");
+    klog_printf("elfldr_spawn: sceKernelSpawn failed (rc=%d errno=%d)\n", rc, errno);
     return -1;
   }
 
-  elfldr_raise_privileges(pid);
+  if((rc = elfldr_raise_privileges(pid))) {
+    klog_printf("elfldr_spawn: elfldr_raise_privileges failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
+  }
 
   // The proc is now in the STOP state, with the instruction pointer pointing
   // at the libkernel entry. Let the kernel assign process parameters accessed
   // via sceKernelGetProcParam()
-  if(pt_syscall(pid, 599)) {
+  if((rc = pt_syscall(pid, 599))) {
     puts("sys_dynlib_process_needed_and_relocate failed");
+    klog_printf("elfldr_spawn: initial relocation syscall failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
     pt_detach(pid, SIGKILL);
     return -1;
   }
 
   // Allow libc to allocate arbitrary amount of memory.
-  elfldr_set_heap_size(pid, -1);
+  if((rc = elfldr_set_heap_size(pid, -1))) {
+    klog_printf("elfldr_spawn: elfldr_set_heap_size failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
+  }
 
   //Insert a breakpoint at the eboot entry.
   if(!(brkpoint=kernel_dynlib_entry_addr(pid, 0))) {
     puts("kernel_dynlib_entry_addr failed");
+    klog_printf("elfldr_spawn: kernel_dynlib_entry_addr returned zero (pid=%d errno=%d)\n",
+                pid, errno);
     pt_detach(pid, SIGKILL);
     return -1;
   }
   brkpoint += 58;// offset to invocation of main()
-  if(mdbg_copyout(pid, brkpoint, &orginstr, sizeof(orginstr))) {
+  if((rc = mdbg_copyout(pid, brkpoint, &orginstr, sizeof(orginstr)))) {
     perror("mdbg_copyout");
+    klog_printf("elfldr_spawn: breakpoint mdbg_copyout failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
     pt_detach(pid, SIGKILL);
     return -1;
   }
-  if(mdbg_copyin(pid, &int3instr, brkpoint, sizeof(int3instr))) {
+  if((rc = mdbg_copyin(pid, &int3instr, brkpoint, sizeof(int3instr)))) {
     perror("mdbg_copyin");
+    klog_printf("elfldr_spawn: breakpoint mdbg_copyin failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
     pt_detach(pid, SIGKILL);
     return -1;
   }
 
   // Continue execution until we hit the breakpoint, then remove it.
-  if(pt_continue(pid, SIGCONT)) {
+  if((rc = pt_continue(pid, SIGCONT))) {
     perror("pt_continue");
+    klog_printf("elfldr_spawn: initial pt_continue failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
     pt_detach(pid, SIGKILL);
     return -1;
   }
-  if(waitpid(pid, 0, 0) == -1) {
+  waited = waitpid(pid, &wait_status, 0);
+  if(waited == -1) {
     perror("waitpid");
+    klog_printf("elfldr_spawn: waitpid failed (pid=%d errno=%d)\n", pid, errno);
     pt_detach(pid, SIGKILL);
     return -1;
   }
-  if(mdbg_copyin(pid, &orginstr, brkpoint, sizeof(orginstr))) {
+  if(!WIFSTOPPED(wait_status)) {
+    klog_printf("elfldr_spawn: child did not stop at entry breakpoint (pid=%d waited=%d status=0x%x exited=%d exit_status=%d signaled=%d signal=%d)\n",
+                pid, waited, wait_status, WIFEXITED(wait_status),
+                WIFEXITED(wait_status) ? WEXITSTATUS(wait_status) : -1,
+                WIFSIGNALED(wait_status),
+                WIFSIGNALED(wait_status) ? WTERMSIG(wait_status) : -1);
+    pt_detach(pid, SIGKILL);
+    return -1;
+  }
+  klog_printf("elfldr_spawn: child stopped (pid=%d status=0x%x signal=%d)\n",
+              pid, wait_status, WSTOPSIG(wait_status));
+  if((rc = mdbg_copyin(pid, &orginstr, brkpoint, sizeof(orginstr)))) {
     perror("mdbg_copyin");
+    klog_printf("elfldr_spawn: restore breakpoint mdbg_copyin failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
     pt_detach(pid, SIGKILL);
     return -1;
   }
 
 
-  elfldr_set_procname(pid, name);
-  elfldr_set_cwd(pid, "/");
-  elfldr_set_stdio(pid, stdio);
+  if((rc = elfldr_set_procname(pid, name))) {
+    klog_printf("elfldr_spawn: elfldr_set_procname failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
+  }
+  if((rc = elfldr_set_cwd(pid, "/"))) {
+    klog_printf("elfldr_spawn: elfldr_set_cwd failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
+  }
+  if((rc = elfldr_set_stdio(pid, stdio))) {
+    klog_printf("elfldr_spawn: elfldr_set_stdio failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
+  }
 
   // Execute the ELF
-  if(elfldr_exec(pid, elf)) {
+  if((rc = elfldr_exec(pid, elf))) {
+    klog_printf("elfldr_spawn: elfldr_exec failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
     kill(pid, SIGKILL);
     return -1;
   }
