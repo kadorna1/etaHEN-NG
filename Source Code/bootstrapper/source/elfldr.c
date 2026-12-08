@@ -768,32 +768,66 @@ elfldr_spawn(const char* cwd, int stdio, uint8_t* elf, const char* name) {
     return -1;
   }
 
-  // Continue execution until we hit the breakpoint, then remove it.
-  if((rc = pt_continue(pid, SIGCONT))) {
+  // Continue through any launch/attach stops until our exact breakpoint is
+  // reached. PT_ATTACH and sceKernelSpawn can each produce SIGSTOP; neither
+  // means libkernel startup has completed.
+  if((rc = pt_continue(pid, 0))) {
     perror("pt_continue");
     klog_printf("elfldr_spawn: continue through libkernel startup failed (pid=%d rc=%d errno=%d)\n",
                 pid, rc, errno);
     pt_detach(pid, SIGKILL);
     return -1;
   }
-  waited = waitpid(pid, &wait_status, 0);
-  if(waited == -1) {
-    perror("waitpid");
-    klog_printf("elfldr_spawn: wait at pre-main breakpoint failed (pid=%d errno=%d)\n",
-                pid, errno);
-    pt_detach(pid, SIGKILL);
-    return -1;
+  for(;;) {
+    struct reg regs;
+    int stop_signal;
+
+    waited = waitpid(pid, &wait_status, 0);
+    if(waited == -1) {
+      perror("waitpid");
+      klog_printf("elfldr_spawn: wait at pre-main breakpoint failed (pid=%d errno=%d)\n",
+                  pid, errno);
+      pt_detach(pid, SIGKILL);
+      return -1;
+    }
+    if(!WIFSTOPPED(wait_status)) {
+      klog_printf("elfldr_spawn: child exited before main (pid=%d waited=%d status=0x%x exited=%d exit_status=%d signaled=%d signal=%d)\n",
+                  pid, waited, wait_status, WIFEXITED(wait_status),
+                  WIFEXITED(wait_status) ? WEXITSTATUS(wait_status) : -1,
+                  WIFSIGNALED(wait_status),
+                  WIFSIGNALED(wait_status) ? WTERMSIG(wait_status) : -1);
+      pt_detach(pid, SIGKILL);
+      return -1;
+    }
+
+    stop_signal = WSTOPSIG(wait_status);
+    if(stop_signal == SIGTRAP) {
+      if(pt_getregs(pid, &regs)) {
+        klog_printf("elfldr_spawn: read registers at SIGTRAP failed (pid=%d errno=%d)\n",
+                    pid, errno);
+        pt_detach(pid, SIGKILL);
+        return -1;
+      }
+      if(regs.r_rip == brkpoint + 1) {
+        break;
+      }
+      klog_printf("elfldr_spawn: ignoring unrelated SIGTRAP (pid=%d rip=%p expected=%p)\n",
+                  pid, (void*)regs.r_rip, (void*)(brkpoint + 1));
+    } else {
+      klog_printf("elfldr_spawn: continuing through startup stop (pid=%d signal=%d)\n",
+                  pid, stop_signal);
+    }
+
+    // Suppress SIGSTOP from spawn/attach. Forward other signals so normal
+    // process startup keeps its expected signal semantics.
+    if((rc = pt_continue(pid, stop_signal == SIGSTOP ? 0 : stop_signal))) {
+      klog_printf("elfldr_spawn: continue after startup stop failed (pid=%d signal=%d rc=%d errno=%d)\n",
+                  pid, stop_signal, rc, errno);
+      pt_detach(pid, SIGKILL);
+      return -1;
+    }
   }
-  if(!WIFSTOPPED(wait_status)) {
-    klog_printf("elfldr_spawn: child did not stop before main (pid=%d waited=%d status=0x%x exited=%d exit_status=%d signaled=%d signal=%d)\n",
-                pid, waited, wait_status, WIFEXITED(wait_status),
-                WIFEXITED(wait_status) ? WEXITSTATUS(wait_status) : -1,
-                WIFSIGNALED(wait_status),
-                WIFSIGNALED(wait_status) ? WTERMSIG(wait_status) : -1);
-    pt_detach(pid, SIGKILL);
-    return -1;
-  }
-  klog_printf("elfldr_spawn: child stopped before main (pid=%d status=0x%x signal=%d)\n",
+  klog_printf("elfldr_spawn: child hit pre-main breakpoint (pid=%d status=0x%x signal=%d)\n",
               pid, wait_status, WSTOPSIG(wait_status));
   if((rc = kernel_proc_copyin(pid, &orginstr, brkpoint, sizeof(orginstr)))) {
     perror("kernel_proc_copyin");
