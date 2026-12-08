@@ -721,27 +721,11 @@ elfldr_spawn(const char* cwd, int stdio, uint8_t* elf, const char* name) {
                 pid, rc, errno);
   }
 
-  // The proc is now in the STOP state, with the instruction pointer pointing
-  // at the libkernel entry. Let the kernel assign process parameters accessed
-  // via sceKernelGetProcParam()
-  if((rc = pt_syscall(pid, 599))) {
-    puts("sys_dynlib_process_needed_and_relocate failed");
-    klog_printf("elfldr_spawn: initial relocation syscall failed (pid=%d rc=%d errno=%d)\n",
-                pid, rc, errno);
-    pt_detach(pid, SIGKILL);
-    return -1;
-  }
-
-  // Allow libc to allocate arbitrary amount of memory.
-  if((rc = elfldr_set_heap_size(pid, -1))) {
-    klog_printf("elfldr_spawn: elfldr_set_heap_size failed (pid=%d rc=%d errno=%d)\n",
-                pid, rc, errno);
-  }
-
-  //Insert a breakpoint at the eboot entry.
+  // At the initial spawn stop, only eboot.bin is registered in the process's
+  // dynlib list. Let libkernel run its normal startup and relocation path, then
+  // stop just before eboot's main entry so the ELF can be injected safely.
   if(!(brkpoint=kernel_dynlib_entry_addr(pid, 0))) {
-    puts("kernel_dynlib_entry_addr failed");
-    klog_printf("elfldr_spawn: kernel_dynlib_entry_addr returned zero (pid=%d errno=%d)\n",
+    klog_printf("elfldr_spawn: eboot entry lookup failed before relocation (pid=%d errno=%d)\n",
                 pid, errno);
     pt_detach(pid, SIGKILL);
     return -1;
@@ -749,14 +733,14 @@ elfldr_spawn(const char* cwd, int stdio, uint8_t* elf, const char* name) {
   brkpoint += 58;// offset to invocation of main()
   if((rc = mdbg_copyout(pid, brkpoint, &orginstr, sizeof(orginstr)))) {
     perror("mdbg_copyout");
-    klog_printf("elfldr_spawn: breakpoint mdbg_copyout failed (pid=%d rc=%d errno=%d)\n",
+    klog_printf("elfldr_spawn: pre-main breakpoint read failed (pid=%d rc=%d errno=%d)\n",
                 pid, rc, errno);
     pt_detach(pid, SIGKILL);
     return -1;
   }
   if((rc = mdbg_copyin(pid, &int3instr, brkpoint, sizeof(int3instr)))) {
     perror("mdbg_copyin");
-    klog_printf("elfldr_spawn: breakpoint mdbg_copyin failed (pid=%d rc=%d errno=%d)\n",
+    klog_printf("elfldr_spawn: pre-main breakpoint write failed (pid=%d rc=%d errno=%d)\n",
                 pid, rc, errno);
     pt_detach(pid, SIGKILL);
     return -1;
@@ -765,7 +749,7 @@ elfldr_spawn(const char* cwd, int stdio, uint8_t* elf, const char* name) {
   // Continue execution until we hit the breakpoint, then remove it.
   if((rc = pt_continue(pid, SIGCONT))) {
     perror("pt_continue");
-    klog_printf("elfldr_spawn: initial pt_continue failed (pid=%d rc=%d errno=%d)\n",
+    klog_printf("elfldr_spawn: continue through libkernel startup failed (pid=%d rc=%d errno=%d)\n",
                 pid, rc, errno);
     pt_detach(pid, SIGKILL);
     return -1;
@@ -773,12 +757,13 @@ elfldr_spawn(const char* cwd, int stdio, uint8_t* elf, const char* name) {
   waited = waitpid(pid, &wait_status, 0);
   if(waited == -1) {
     perror("waitpid");
-    klog_printf("elfldr_spawn: waitpid failed (pid=%d errno=%d)\n", pid, errno);
+    klog_printf("elfldr_spawn: wait at pre-main breakpoint failed (pid=%d errno=%d)\n",
+                pid, errno);
     pt_detach(pid, SIGKILL);
     return -1;
   }
   if(!WIFSTOPPED(wait_status)) {
-    klog_printf("elfldr_spawn: child did not stop at entry breakpoint (pid=%d waited=%d status=0x%x exited=%d exit_status=%d signaled=%d signal=%d)\n",
+    klog_printf("elfldr_spawn: child did not stop before main (pid=%d waited=%d status=0x%x exited=%d exit_status=%d signaled=%d signal=%d)\n",
                 pid, waited, wait_status, WIFEXITED(wait_status),
                 WIFEXITED(wait_status) ? WEXITSTATUS(wait_status) : -1,
                 WIFSIGNALED(wait_status),
@@ -786,14 +771,27 @@ elfldr_spawn(const char* cwd, int stdio, uint8_t* elf, const char* name) {
     pt_detach(pid, SIGKILL);
     return -1;
   }
-  klog_printf("elfldr_spawn: child stopped (pid=%d status=0x%x signal=%d)\n",
+  klog_printf("elfldr_spawn: child stopped before main (pid=%d status=0x%x signal=%d)\n",
               pid, wait_status, WSTOPSIG(wait_status));
   if((rc = mdbg_copyin(pid, &orginstr, brkpoint, sizeof(orginstr)))) {
     perror("mdbg_copyin");
-    klog_printf("elfldr_spawn: restore breakpoint mdbg_copyin failed (pid=%d rc=%d errno=%d)\n",
+    klog_printf("elfldr_spawn: pre-main breakpoint restore failed (pid=%d rc=%d errno=%d)\n",
                 pid, rc, errno);
     pt_detach(pid, SIGKILL);
     return -1;
+  }
+
+  if(!pt_resolve(pid, "HoLVWNanBBc")) {
+    klog_printf("elfldr_spawn: libkernel syscall stub unavailable after startup (pid=%d errno=%d)\n",
+                pid, errno);
+    pt_detach(pid, SIGKILL);
+    return -1;
+  }
+
+  // Allow libc to allocate arbitrary amount of memory.
+  if((rc = elfldr_set_heap_size(pid, -1))) {
+    klog_printf("elfldr_spawn: elfldr_set_heap_size failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
   }
 
 
