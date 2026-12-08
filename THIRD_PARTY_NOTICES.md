@@ -1,0 +1,19 @@
+# Third-Party Notices
+
+etaHEN-NG is based on the LightningMods etaHEN project. Original copyright notices and bundled license texts remain in the source tree.
+
+## Core components
+
+- **etaHEN** — LightningMods, [LightningMods/etaHEN](https://github.com/LightningMods/etaHEN). The original code remains under its upstream GPL-3.0-or-later terms and retains its file-level notices.
+- **kstuff-ng v1.04** — EchoStretch, [EchoStretch/kstuff-ng](https://github.com/EchoStretch/kstuff-ng). The upstream ELF is embedded by etaHEN-NG; the upstream GPL-3.0 license is available in the kstuff-ng source repository. etaHEN-NG's loader and integration patches are by kadorna1.
+- **PS5 ELF loader code** — John Törnblom, [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk) and the ELF-loader notices in `Source Code/libelfldr`, `Source Code/bootstrapper`, and `Source Code/unpacker`. Preserve the notices and GPL terms in those files.
+- **OnionHEN FPS sampling interface and visual style** — OnionHEN/LightningMods, adapted from the [kadorna1 OnionHEN-NG fork](https://github.com/kadorna1/onionHEN-NG). The etaHEN-NG FPS-style integration is by kadorna1; the original OnionHEN copyright notice is retained in the sampler files.
+- **HDE64 disassembler** — Vyacheslav Patkov; file-level copyright notice is retained in the relevant FPS code.
+
+## Bundled libraries
+
+Bundled libraries keep their upstream license and copyright notices in their source directories. This includes pugixml, tiny-json, libNidResolver, cJSON, SDL, libgit2, zlib, and the 7-Zip SDK. Consult each component's accompanying `LICENSE`, `COPYING`, or source-file header for its specific terms.
+
+## etaHEN-NG changes
+
+Original etaHEN-NG firmware, loader, ShellUI, branding, and integration patches in this fork are authored by **kadorna1**. This attribution does not replace or supersede any original contributor or third-party notice.

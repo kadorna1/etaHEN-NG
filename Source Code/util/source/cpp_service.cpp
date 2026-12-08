@@ -431,6 +431,15 @@ uint8_t *PatternScan(const uint64_t module_base, const uint64_t module_size, con
 }
 // Shell patch functions
 bool patchShellCore() {
+    // kadorna1: these legacy /data mount signatures are only verified through 8.20.
+    // Refuse later firmwares before resolving or reading SceShellCore; never
+    // fall through to the old default case with uninitialized offsets.
+    if ((getSystemSwVersion() & VERSION_MASK) > V820) {
+        etaHEN_log("Skipping legacy /data sandbox patch: no verified ShellCore signatures for firmware 0x%08x",
+                   getSystemSwVersion() & VERSION_MASK);
+        return false;
+    }
+
     const UniquePtr<Hijacker> executable = Hijacker::getHijacker(get_shellcore_pid());
     uintptr_t shellcore_base = 0;
     uint64_t shellcore_size = 0;

@@ -1,6 +1,8 @@
-# etaHEN - AIO Homebrew enabler
+# etaHEN-NG - AIO Homebrew enabler
 
-![etaHEN](https://github.com/LightningMods/etaHEN/blob/main/etaHEN-Icon.jpg)
+![etaHEN-NG](https://github.com/kadorna1/etaHEN-NG/blob/main/etaHEN-Icon.jpg)
+
+etaHEN-NG continues the LightningMods etaHEN project with a maintained kstuff-ng integration, firmware compatibility work, and ShellUI updates. The inherited etaHEN features and upstream credits remain; etaHEN-NG-specific changes are listed in [RELEASE_NOTES.md](RELEASE_NOTES.md), with component attribution in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## 🚀 **Support the Project**
 
@@ -9,8 +11,7 @@ If you find this project useful and would like to support its continued developm
 
 ## Building from Source
 
-The Source code is provided in the Source code folder under GPLv3 with all the necessary files to build it as required under GPLv3 
-However I will not be providing instructions on how to build it since any dev should know how to use cmake 
+The source is provided under GPLv3. See [BUILDING-NG.md](BUILDING-NG.md) for the current build setup and workflow.
 
 ## Official PS5 exploit website 
 - https://tinyurl.com/PS5IPV6 (requires you to manually send the payload but has the best stability)
@@ -53,6 +54,9 @@ Port: XXXX
 
 ## Features
  - ★ etaHEN toolbox (debug settings replacement)
+ - etaHEN-NG port with kstuff-ng v1.04 integration for supported firmware through 13.60
+ - React Native Debug Settings routing to the legacy Toolbox on firmware 11.00 and newer
+ - FPS style selector: Off, etaHEN, or OnionHEN
  - Custom etaHEN [Plugins](https://github.com/LightningMods/etaHEN-SDK/tree/main/Plugin_samples)
  - [Toolbox] Install the Homebrew Store on the console
  - [Toolbox] ★Rest Mode Options
@@ -102,7 +106,6 @@ make your own custom plugins via the [etaHEN SDK](https://github.com/lightningmo
 More info [Here](https://github.com/LightningMods/etaHEN-SDK/blob/main/README.md)
 
 ## Upcoming features
- - [Toolbox] FPS Counter
  - More userland patches
  - Improved PS5 Game support (itemzflow)
  - More (consider donating)
@@ -246,6 +249,7 @@ int main()
 ```
 
 ## Contributors
+- [kadorna1](https://github.com/kadorna1) — etaHEN-NG firmware port, kstuff-ng integration, ShellUI compatibility, and FPS style integration
 - [John Tornblom / PS5-Payload-dev](https://github.com/john-tornblom)
 - [Buzzer](https://github.com/buzzer-re)
 - [sleirsgoevy](https://github.com/sleirsgoevy)

@@ -383,12 +383,22 @@ void CallDecrypt(unsigned char* bundleData, int bundleOffset, int bundleSize, in
 
 
 
+// kadorna1: the legacy sysentvec toggle is limited to its verified profiles;
+// kstuff-ng does not expose a compatible pause API on FW 11.00 and newer.
 void pause_resume_kstuff(KstuffPauseStatus opt, bool notify_user)
 {
   intptr_t sysentvec = 0;
   intptr_t sysentvec_ps4 = 0;
   bool success = false;
-  switch(kernel_get_fw_version() & 0xffff0000) {
+  const uint32_t firmware = kernel_get_fw_version() & 0xffff0000u;
+  if (firmware >= 0x11000000u) {
+    shellui_log("[Kstuff] Legacy sysentvec pause is unsupported by kstuff-ng on firmware 0x%08x", firmware);
+    if (notify_user) {
+      notify("Kstuff pause/resume is unavailable on FW 11.00+");
+    }
+    return;
+  }
+  switch(firmware) {
   case 0x1000000:
   case 0x1010000:
   case 0x1020000:
@@ -489,11 +499,17 @@ void pause_resume_kstuff(KstuffPauseStatus opt, bool notify_user)
     break;
  
   default:
-    notify("Unsupported firmware");
+    shellui_log("[Kstuff] No verified sysentvec pause profile for firmware 0x%08x", firmware);
+    if (notify_user) {
+      notify("Kstuff pause/resume is unavailable on this firmware");
+    }
+    return;
   }
 
   if(!success){
-      notify("Failed to get sysentvec address, aborting...");
+      if (notify_user) {
+        notify("Failed to get sysentvec address, aborting...");
+      }
       return;
   }
 
@@ -564,6 +580,11 @@ void pause_resume_kstuff(KstuffPauseStatus opt, bool notify_user)
 }
 
 void* kstuff_pause_thread(void* arg){
+    if ((kernel_get_fw_version() & 0xffff0000u) >= 0x11000000u) {
+        shellui_log("[Kstuff] Skipping legacy auto-pause on firmware 0x%08x",
+                    kernel_get_fw_version() & 0xffff0000u);
+        return nullptr;
+    }
     sleep(2);
     sleep(global_conf.pause_kstuff_on_open_secs);
 
@@ -1350,6 +1371,11 @@ int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
         global_conf.enable_kstuff_on_close = atoi(value.c_str());
     }
     else if (id == "id_pause_kstuff_on_open"){
+        if (atoi(value.c_str()) != 0 &&
+            (kernel_get_fw_version() & 0xffff0000u) >= 0x11000000u) {
+            notify("Automatic kstuff pause is unavailable on FW 11.00+");
+            return oOnPress(Instance, element, e);
+        }
         global_conf.pause_kstuff_on_open = atoi(value.c_str());
     }
     else if (id == "id_pause_kstuff_on_open_secs") {
@@ -1811,8 +1837,7 @@ int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
             shellui_log("kstuff_pause_opt already %s", kstuff_pause_opt ? "Enabled" : "Disabled");
             return oOnPress(Instance, element, e);
         }
-        kstuff_pause_opt = atoi(value.c_str());
-        pause_resume_kstuff((KstuffPauseStatus)kstuff_pause_opt, true);
+        pause_resume_kstuff((KstuffPauseStatus)atoi(value.c_str()), true);
             
     }
     else if (id == "id_cheats_shortcut") {
@@ -2652,7 +2677,7 @@ bool handle_uri_boot_common(MonoString* uri, int opt, MonoString* titleIdForBoot
     return false;
   }
 
-  std::string mono_object_to_string(MonoObject* object) {
+  std::string object_as_managed_string(MonoObject* object) {
     if (!object || !mono_object_get_class) {
       return {};
     }
@@ -2662,26 +2687,45 @@ bool handle_uri_boot_common(MonoString* uri, int opt, MonoString* titleIdForBoot
     return value ? Mono_to_String(value) : std::string{};
   }
 
+  // kadorna1: rewrite only the exact function query parameter; keep unrelated
+  // values, fragments, and already-legacy routes untouched.
   std::string rewrite_debug_settings_route(const std::string& uri) {
     if (!uses_old_debug_settings_route) {
       return uri;
     }
 
-    constexpr char kCurrentRoute[] = "function=debug_settings";
-    constexpr char kLegacyRoute[] = "function=debug_settings_old";
-    const size_t route_pos = uri.find(kCurrentRoute);
-    if (route_pos == std::string::npos) {
+    const size_t query_begin = uri.find('?');
+    if (query_begin == std::string::npos) {
       return uri;
     }
 
-    const size_t value_end = route_pos + sizeof(kCurrentRoute) - 1;
-    if (value_end < uri.size() && uri[value_end] != '&' && uri[value_end] != '#') {
-      return uri;
+    const size_t fragment_begin = uri.find('#', query_begin + 1);
+    const size_t query_end = fragment_begin == std::string::npos
+        ? uri.size()
+        : fragment_begin;
+    size_t part_begin = query_begin + 1;
+    while (part_begin <= query_end) {
+      size_t part_end = uri.find('&', part_begin);
+      if (part_end == std::string::npos || part_end > query_end) {
+        part_end = query_end;
+      }
+
+      const size_t equals = uri.find('=', part_begin);
+      if (equals != std::string::npos && equals < part_end &&
+          uri.compare(part_begin, equals - part_begin, "function") == 0 &&
+          uri.compare(equals + 1, part_end - equals - 1, "debug_settings") == 0) {
+        std::string rewritten = uri;
+        rewritten.replace(equals + 1, part_end - equals - 1, "debug_settings_old");
+        return rewritten;
+      }
+
+      if (part_end == query_end) {
+        break;
+      }
+      part_begin = part_end + 1;
     }
 
-    std::string rewritten = uri;
-    rewritten.replace(route_pos, sizeof(kCurrentRoute) - 1, kLegacyRoute);
-    return rewritten;
+    return uri;
   }
 
   bool open_legacy_debug_settings(const char* source) {
@@ -2718,7 +2762,7 @@ bool handle_uri_boot_common(MonoString* uri, int opt, MonoString* titleIdForBoot
       return;
     }
 
-    std::string param_text = mono_object_to_string(param);
+    std::string param_text = object_as_managed_string(param);
     std::string page_id;
     if (param && mono_object_get_class && mono_string_new) {
       MonoClass* param_class = mono_object_get_class(param);
@@ -2726,7 +2770,7 @@ bool handle_uri_boot_common(MonoString* uri, int opt, MonoString* titleIdForBoot
       MonoObject* page_value = param_class && page_key
           ? Invoke<MonoObject*>(nullptr, param_class, param, "GetValue", page_key)
           : nullptr;
-      page_id = mono_object_to_string(page_value);
+      page_id = object_as_managed_string(page_value);
     }
 
     shellui_log("[DBG-GETMODEL] pageId=%s param=%s",
@@ -2746,7 +2790,7 @@ bool handle_uri_boot_common(MonoString* uri, int opt, MonoString* titleIdForBoot
 
   void ReactNavigatorManager_UpdateNavigationState_Hook(MonoObject* instance,
                                                          MonoObject* state) {
-    const std::string state_text = mono_object_to_string(state);
+    const std::string state_text = object_as_managed_string(state);
     const bool native_debug_settings_state =
         state_text.find("DebugSettingsScreen") != std::string::npos ||
         state_text.find("ps5:settings:debug settings") != std::string::npos;

@@ -1199,6 +1199,8 @@ int main(int argc, char const *argv[]) {
       }
     }
 
+    // kadorna1: 11.00+ uses the React Native DebugSettings route; redirect its
+    // native screen to the legacy host whose manifest resources etaHEN patches.
     if (uses_old_debug_settings_route) {
       uint64_t update_navigation_state_addr = Get_Address_of_Method(
           REACTPUI_img, "ReactNative.Views.UI3.View", "ReactNavigatorManager",

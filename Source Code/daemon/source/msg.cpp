@@ -150,7 +150,13 @@ bool pause_resume_kstuff()
   intptr_t sysentvec = 0;
   intptr_t sysentvec_ps4 = 0;
 
-  switch(kernel_get_fw_version() & 0xffff0000) {
+  const uint32_t firmware = kernel_get_fw_version() & 0xffff0000u;
+  if (firmware >= 0x11000000u) {
+    etaHEN_log("Skipping legacy sysentvec pause: kstuff-ng has no supported pause API for firmware 0x%08x", firmware);
+    return false;
+  }
+
+  switch(firmware) {
   case 0x1000000:
   case 0x1010000:
   case 0x1020000:

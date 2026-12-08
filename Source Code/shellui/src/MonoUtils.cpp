@@ -594,6 +594,10 @@ bool LoadSettings()
     // Check if the strings are not nullptr before converting
     global_conf.enable_kstuff_on_close = enable_kstuff_on_close ? atoi(enable_kstuff_on_close) : 0;
     global_conf.pause_kstuff_on_open = id_pause_kstuff_on_open ? atoi(id_pause_kstuff_on_open) : 0;
+    if (uses_old_debug_settings_route && global_conf.pause_kstuff_on_open) {
+      shellui_log("Disabling legacy auto-pause setting on firmware with kstuff-ng");
+      global_conf.pause_kstuff_on_open = false;
+    }
     global_conf.pause_kstuff_on_open_secs = id_pause_kstuff_on_open_secs ? atoi(id_pause_kstuff_on_open_secs) : 10;
     global_conf.enable_fan_speed = enable_fan_speed ? atoi(enable_fan_speed) : 0;
 	  global_conf.overlay_kstuff = overlay_kstuff ? atoi(overlay_kstuff) : 0;

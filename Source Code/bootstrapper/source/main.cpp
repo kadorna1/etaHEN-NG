@@ -94,10 +94,7 @@ const char json_payload[] =
      "        }\n"
      "      },\n"
      "      \"message\": {\n"
-     "        \"body\": \"etaHEN is starting...\"\n"
-     "      },\n"
-     "      \"subMessage\": {\n"
-     "        \"body\": \"Please Wait For The Welcome Message\"\n"
+      "        \"body\": \"by LightningMods & kadorna1\"\n"
      "      },\n"
      "      \"actions\": [\n"
      "        {\n"
@@ -120,7 +117,7 @@ const char json_payload[] =
      "            }\n"
      "          },\n"
      "          \"message\": {\n"
-     "            \"body\": \"etaHEN is starting...\"\n"
+     "            \"body\": \"by LightningMods & kadorna1\"\n"
      "          }\n"
      "        }\n"
      "      }\n"
@@ -376,40 +373,42 @@ static void cleanup(void);
       close(fd);
     }
 
-    if (!if_exists("/data/etaHEN/etahen.png")) {
+    // kadorna1: refresh the persistent icon on every start so existing installs
+    // receive the updated etaHEN-NG artwork, not only first-time installs.
+    {
       int fd = open("/data/etaHEN/etahen.png", O_WRONLY | O_CREAT | O_TRUNC, 0666);
       if (fd == -1) {
         perror("open failed");
-        return;
+      } else {
+        if (write(fd, & sicon_start, sicon_size) != sicon_size) {
+          perror("write failed");
+        }
+        close(fd);
       }
-      if (write(fd, & sicon_start, sicon_size) == -1) {
-        perror("write failed");
-      }
-      close(fd);
     }
  
-    if (!if_exists("/system_ex/rnps/apps/NPXS40008/assets/src/modules/categoriesList/assets/texture/etahen_sicon.png")) {
+    {
       int fd = open("/system_ex/rnps/apps/NPXS40008/assets/src/modules/categoriesList/assets/texture/etahen_sicon.png", O_WRONLY | O_CREAT | O_TRUNC, 0666);
       if (fd == -1) {
         perror("open failed");
-        return;
+      } else {
+        if (write(fd, & sicon_start, sicon_size) != sicon_size) {
+          perror("write failed");
+        }
+        close(fd);
       }
-      if (write(fd, & sicon_start, sicon_size) == -1) {
-        perror("write failed");
-      }
-      close(fd);
     }
  
-    if (!if_exists("/mnt/rnps/apps/NPXS40008/assets/src/modules/categoriesList/assets/texture/etahen_sicon.png")) {
+    {
       int fd = open("/mnt/rnps/apps/NPXS40008/assets/src/modules/categoriesList/assets/texture/etahen_sicon.png", O_WRONLY | O_CREAT | O_TRUNC, 0666);
       if (fd == -1) {
         perror("open failed");
-        return;
+      } else {
+        if (write(fd, & sicon_start, sicon_size) != sicon_size) {
+          perror("write failed");
+        }
+        close(fd);
       }
-      if (write(fd, & sicon_start, sicon_size) == -1) {
-        perror("write failed");
-      }
-      close(fd);
     }
 }
 

@@ -582,6 +582,8 @@ extern int (*PupExpirationGetStatus)(PupStatus& status, uint32_t& time);
 extern bool (*boot_orig)(MonoString* uri, int opt, MonoString* titleIdForBootAction);
 extern bool (*boot_orig_2)(MonoString* uri, int opt);
 extern bool uses_old_debug_settings_route;
+extern void (*DebugSettings_GetModel_orig)(MonoObject* instance, MonoObject* param, MonoObject* promise);
+extern void (*ReactNavigatorManager_UpdateNavigationState_orig)(MonoObject* instance, MonoObject* state);
 extern GamePadData (*GetData)(int deviceIndex);
 extern void(*CallDecrypt_orig)(unsigned char* bundleData, int bundleOffset, int bundleSize, int* payloadOffset, int* realPayloadSize);
 extern MonoString *(*oGetString)(MonoObject *Instance, MonoString *str);
