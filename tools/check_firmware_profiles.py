@@ -174,7 +174,8 @@ def main() -> None:
     if (send_pos < 0 or readiness_wait < send_pos or utility_start < 0 or
             readiness_wait > utility_start or send_util_pos < utility_start or
             wait_util_pos < send_util_pos or send_daemon_pos < wait_util_pos or
-            daemon_start < send_daemon_pos or wait_daemon_pos < daemon_start):
+            daemon_start < 0 or send_daemon_pos < daemon_start or
+            wait_daemon_pos < send_daemon_pos):
         fail("etaHEN services are launched before kstuff readiness is verified")
     core_init = kstuff_main.find("int rv = core_main(")
     ready_write = kstuff_main.find('write_startup_status("READY"')
