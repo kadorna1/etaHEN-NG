@@ -731,6 +731,15 @@ elfldr_spawn(const char* cwd, int stdio, uint8_t* elf, const char* name) {
     return -1;
   }
   brkpoint += 58;// offset to invocation of main()
+  // The entry page is executable-only at startup; allow the temporary trap.
+  if((rc = kernel_mprotect(pid, brkpoint, PAGE_SIZE,
+                           PROT_READ | PROT_WRITE | PROT_EXEC))) {
+    klog_printf("elfldr_spawn: make pre-main breakpoint page writable failed (pid=%d addr=%p rc=%d errno=%d)\n",
+                pid, (void*)brkpoint, rc, errno);
+    pt_detach(pid, SIGKILL);
+    return -1;
+  }
+
   if((rc = mdbg_copyout(pid, brkpoint, &orginstr, sizeof(orginstr)))) {
     perror("mdbg_copyout");
     klog_printf("elfldr_spawn: pre-main breakpoint read failed (pid=%d rc=%d errno=%d)\n",
