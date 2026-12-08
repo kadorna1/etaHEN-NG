@@ -718,6 +718,17 @@ elfldr_spawn(const char* cwd, int stdio, uint8_t* elf, const char* name) {
     return -1;
   }
 
+  // sceKernelSpawn's debug flag leaves the process launchable but does not
+  // guarantee ptrace is attached. Attach before planting int3 so SIGTRAP is
+  // reported as a debugger stop instead of terminating SceSpZeroConf.
+  if((rc = pt_attach(pid))) {
+    klog_printf("elfldr_spawn: ptrace attach failed before breakpoint (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
+    kill(pid, SIGKILL);
+    return -1;
+  }
+  klog_printf("elfldr_spawn: ptrace attached to child (pid=%d)\n", pid);
+
   if((rc = elfldr_raise_privileges(pid))) {
     klog_printf("elfldr_spawn: elfldr_raise_privileges failed (pid=%d rc=%d errno=%d)\n",
                 pid, rc, errno);
