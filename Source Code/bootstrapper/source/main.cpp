@@ -307,6 +307,7 @@ const char json_payload[] =
  void write_embedded_assets();
  bool if_exists(const char *path);
  void notify(const char *text, ...);
+ pid_t find_pid(const char *name);
 static void cleanup(void);
  FileDescriptor FileDescriptor_init(int fd);
  int initStdout();
@@ -443,7 +444,8 @@ static bool kstuff_mprotect_available() {
  * already-running ps5-payload-dev elfldr on localhost:9021. This avoids
  * etaHEN's local sceKernelSpawn/ptrace ELF preparation path, which fails on
  * the 13.60 test console. */
-static bool send_embedded_kstuff_to_elfldr(const uint8_t* elf, size_t size) {
+static bool send_embedded_elf_to_elfldr(const char* label,
+                                        const uint8_t* elf, size_t size) {
     if (!elf || size < 4) {
         errno = EINVAL;
         return false;
@@ -451,7 +453,7 @@ static bool send_embedded_kstuff_to_elfldr(const uint8_t* elf, size_t size) {
 
     const int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) {
-        klog_printf("kstuff-ng: cannot create loader socket (errno=%d)\\n", errno);
+        klog_printf("%s: cannot create loader socket (errno=%d)\\n", label, errno);
         return false;
     }
 
@@ -460,7 +462,7 @@ static bool send_embedded_kstuff_to_elfldr(const uint8_t* elf, size_t size) {
     addr.sin_port = htons(9021);
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) < 0) {
-        klog_printf("kstuff-ng: cannot connect to local elfldr:9021 (errno=%d)\\n", errno);
+        klog_printf("%s: cannot connect to local elfldr:9021 (errno=%d)\\n", label, errno);
         close(fd);
         return false;
     }
@@ -469,16 +471,27 @@ static bool send_embedded_kstuff_to_elfldr(const uint8_t* elf, size_t size) {
     while (sent < size) {
         const ssize_t count = send(fd, elf + sent, size - sent, MSG_NOSIGNAL);
         if (count <= 0) {
-            klog_printf("kstuff-ng: elfldr:9021 send failed after %zu/%zu bytes (errno=%d)\\n",
-                        sent, size, errno);
+            klog_printf("%s: elfldr:9021 send failed after %zu/%zu bytes (errno=%d)\\n",
+                        label, sent, size, errno);
             close(fd);
             return false;
         }
         sent += static_cast<size_t>(count);
     }
     close(fd);
-    klog_printf("kstuff-ng: sent %zu embedded bytes to elfldr:9021\\n", sent);
+    klog_printf("%s: sent %zu bytes to elfldr:9021\\n", label, sent);
     return true;
+}
+
+static pid_t wait_for_process(const char* process_name) {
+    constexpr int max_attempts = 300; // 30 seconds, polled every 100 ms
+    for (int attempt = 0; attempt < max_attempts; ++attempt) {
+        const pid_t pid = find_pid(process_name);
+        if (pid > 1)
+            return pid;
+        usleep(100000);
+    }
+    return -1;
 }
 
 static bool wait_for_embedded_kstuff(uint32_t expected_fw_code) {
@@ -1280,7 +1293,7 @@ int main(void) {
       }
 
       notify("Starting bundled kstuff-ng for firmware 0x%04X...", fw_code);
-      if (!send_embedded_kstuff_to_elfldr(kstuff_address, kstuff_size)) {
+      if (!send_embedded_elf_to_elfldr("kstuff-ng", kstuff_address, kstuff_size)) {
           notify("Unable to send bundled kstuff-ng to elfldr on port 9021.");
           klog_printf("Sending embedded kstuff-ng through elfldr:9021 failed (errno=%d)\\n", errno);
           return -1;
@@ -1305,36 +1318,44 @@ int main(void) {
     }
   }
 
-  if (elfldr_spawn("/", sock.fd, util_start, "etaHEN Utility Daemon") >= 0) {
-      klog_printf("  Launched!\n");
-    // Open the file with write permission, create if not exist, truncate to zero if exists
-    int fd = open("/data/etaHEN/daemons/util.elf", O_WRONLY | O_CREAT | O_TRUNC, 0777);
-    if (fd == -1) {
-      perror("open failed");
-      return -1337;
-    }
-    // Write the buffer to the file
-    if (write(fd, util_start, util_size) == -1) {
-       perror("write failed");
-    }
-
-    // Close the file descriptor
-    close(fd);
-  } else {
-    klog_printf("failed to launch utility daemon\n");
+  if (!send_embedded_elf_to_elfldr("etaHEN utility", util_start, util_size)) {
+    klog_printf("failed to send utility daemon through elfldr:9021\\n");
     notify("failed to launch the etaHEN utility daemon");
     return -2;
   }
+  pid = wait_for_process("etaHEN Utility");
+  if (pid <= 1) {
+    klog_printf("utility daemon process did not appear after elfldr:9021 launch\\n");
+    notify("failed to launch the etaHEN utility daemon");
+    return -2;
+  }
+  klog_printf("  Utility daemon launched (pid=%d).\\n", pid);
+
+  // Preserve the utility ELF for the daemon's restart path.
+  int util_fd = open("/data/etaHEN/daemons/util.elf", O_WRONLY | O_CREAT | O_TRUNC, 0777);
+  if (util_fd == -1) {
+    perror("open failed");
+    return -1337;
+  }
+  if (write(util_fd, util_start, util_size) == -1) {
+    perror("write failed");
+  }
+  close(util_fd);
 
   klog_printf("Starting the main etaHEN daemon ...");
 
-  if (elfldr_spawn("/", sock.fd, daemon_start, "etaHEN Critical services") >= 0) {
-      klog_printf("  Launched!\n");
-  } else {
-      klog_printf("failed to launch main daemon\n");
-      notify("failed to launch the main etaHEN daemon");
-      return -2;
+  if (!send_embedded_elf_to_elfldr("etaHEN daemon", daemon_start, daemon_size)) {
+    klog_printf("failed to send main daemon through elfldr:9021\\n");
+    notify("failed to launch the main etaHEN daemon");
+    return -2;
   }
+  pid = wait_for_process("etaHEN Daemon");
+  if (pid <= 1) {
+    klog_printf("main daemon process did not appear after elfldr:9021 launch\\n");
+    notify("failed to launch the main etaHEN daemon");
+    return -2;
+  }
+  klog_printf("  Main daemon launched (pid=%d).\\n", pid);
 
   // return 0;
 

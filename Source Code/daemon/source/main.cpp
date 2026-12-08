@@ -98,6 +98,7 @@ extern "C" {
     int sceKernelMprotect(void *addr, size_t len, int prot);
     ssize_t _read(int, void *, size_t);
     int sceKernelGetProcessName(int pid, char *name);
+    int sceKernelSetProcessName(const char *name);
     void free(void *);
     int sceShellCoreUtilRequestEjectDevice(const char *path);
 
@@ -306,6 +307,7 @@ int main() {
     pthread_t pt_thr = nullptr;
     pthread_t msg_thr = nullptr;
     
+    sceKernelSetProcessName("etaHEN Daemon");
     sceNetCtlInit();
     sceUserServiceInitialize(&DEFAULT_PRIORITY);
     puts("daemon entered");

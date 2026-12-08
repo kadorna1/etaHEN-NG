@@ -68,6 +68,14 @@ seconds; an explicit error, firmware mismatch, failed capability probe,
 status-file failure or timeout stops startup before the utility and main
 etaHEN services are launched.
 
+After kstuff readiness is confirmed, the bootstrapper also sends the embedded
+etaHEN Utility and etaHEN Daemon ELFs through the same first-hop elfldr
+listener. Each service sets a discoverable process name at entry, and the
+bootstrapper waits for each process before continuing. This avoids the local
+`sceKernelSpawn`/ptrace preparation path that failed for Utility on the 13.60
+test console. The Utility ELF is still written to `/data/etaHEN/daemons/util.elf`
+for the daemon's restart path.
+
 The kstuff-ng build patch uses `kernel_copyin` for security-flag writes below
 firmware 7.00 and `kernel_iommu_copyin` from 7.00 onward. Firmware 13.60 uses
 the latter path.
@@ -117,6 +125,8 @@ checks that:
 4. etaHEN and kstuff use the same readiness-status path.
 5. The status writer emits a newline-terminated firmware/PID record and the
    bootstrapper validates the child PID before accepting READY.
+6. kstuff, Utility, and the main daemon all launch through the first-hop
+   elfldr; the bootstrapper waits for each etaHEN service process by name.
 
 The release pipeline also checksum-verifies the PS5 Payload SDK, the pinned
 PS5Debug and app-dumper payloads, then validates the final x86-64 ELF and its
