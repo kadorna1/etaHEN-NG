@@ -1,0 +1,240 @@
+name: etaHEN-NG build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out etaHEN-NG
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Check out upstream kstuff-ng v1.04
+        uses: actions/checkout@v4
+        with:
+          repository: EchoStretch/kstuff-ng
+          ref: 81264f45cf0fe1cb920710e143f39dd968db46ea
+          path: kstuff-ng
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Install host build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential binutils clang-18 lld-18 llvm-18 nasm yasm \
+            cmake ninja-build python3 xz-utils unzip curl
+
+      - name: Install pinned PS5 Payload SDK v0.43
+        env:
+          SDK_URL: https://github.com/ps5-payload-dev/sdk/releases/download/v0.43/ps5-payload-sdk.zip?cachebust=${{ github.run_id }}
+          SDK_SHA256: a9cc9929f21b2b2c5d5b309f3bab4997067c45281c0622cf4838b1aecba66fcb
+        run: |
+          curl --fail --location --retry 3 "$SDK_URL" -o "$RUNNER_TEMP/ps5-payload-sdk.zip"
+          printf '%s  %s\n' "$SDK_SHA256" "$RUNNER_TEMP/ps5-payload-sdk.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/ps5-payload-sdk.zip" -d "$RUNNER_TEMP"
+          export PS5_PAYLOAD_SDK="$RUNNER_TEMP/ps5-payload-sdk"
+          test -f "$PS5_PAYLOAD_SDK/toolchain/prospero.mk"
+          test -x "$PS5_PAYLOAD_SDK/bin/prospero-clang"
+          echo "PS5_PAYLOAD_SDK=$PS5_PAYLOAD_SDK" >> "$GITHUB_ENV"
+
+      - name: Build SQLite for kstuff-ng
+        env:
+          SQLITE_URL: https://www.sqlite.org/2024/sqlite-amalgamation-3460100.zip
+          SQLITE_SHA256: 77823cb110929c2bcb0f5d48e4833b5c59a8a6e40cdea3936b99e199dbbe5784
+        run: |
+          curl --fail --location --retry 3 "$SQLITE_URL" -o "$RUNNER_TEMP/sqlite.zip"
+          printf '%s  %s\n' "$SQLITE_SHA256" "$RUNNER_TEMP/sqlite.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/sqlite.zip" -d "$RUNNER_TEMP"
+          sqlite_src="$RUNNER_TEMP/sqlite-amalgamation-3460100"
+          "$PS5_PAYLOAD_SDK/bin/prospero-clang" -O2 -fPIC \
+            -DSQLITE_THREADSAFE=1 -DSQLITE_OMIT_LOAD_EXTENSION \
+            -c "$sqlite_src/sqlite3.c" -o "$RUNNER_TEMP/sqlite3.o"
+          mkdir -p "$PS5_PAYLOAD_SDK/target/user/homebrew/lib"
+          "$PS5_PAYLOAD_SDK/bin/prospero-ar" rcs \
+            "$PS5_PAYLOAD_SDK/target/user/homebrew/lib/libsqlite3.a" "$RUNNER_TEMP/sqlite3.o"
+          cp "$sqlite_src/sqlite3.h" "$PS5_PAYLOAD_SDK/target/include/sqlite3.h"
+
+      - name: Verify kstuff-ng source and modules
+        run: |
+          test "$(git -C kstuff-ng rev-parse HEAD)" = "81264f45cf0fe1cb920710e143f39dd968db46ea"
+          python3 tools/patch_kstuff_ng.py
+          grep -q 'write_startup_status("READY"' kstuff-ng/src/main.c
+          grep -q 'state, fw_code, (long)getpid()' kstuff-ng/src/main.c
+          git -C kstuff-ng submodule status --recursive
+          test -f kstuff-ng/module/BearSSL/src/ssl/ssl_engine.c
+          test -f kstuff-ng/module/isa-l_crypto/include/isa-l_crypto/aes_xts.h
+
+      - name: Verify firmware offset and readiness consistency
+        run: python3 tools/check_firmware_profiles.py
+
+      - name: Build bundled kstuff-ng
+        run: |
+          make -C kstuff-ng -j"$(nproc)" PS5_PAYLOAD_SDK="$PS5_PAYLOAD_SDK"
+          test -s kstuff-ng/kstuff.elf
+          readelf -h kstuff-ng/kstuff.elf | grep -q 'ELF64'
+          mkdir -p "Source Code/bootstrapper/assets"
+          cp kstuff-ng/kstuff.elf "Source Code/bootstrapper/assets/kstuff.elf"
+
+      - name: Download pinned etaHEN embedded payloads
+        run: |
+          curl --fail --location --retry 3 \
+            "https://github.com/Pharaoh2k/ps5debug-NG/releases/download/1.3.3/ps5debug-NG_v1.3.3.elf?cachebust=${GITHUB_RUN_ID}" \
+            -o "Source Code/daemon/assets/ps5debug.elf"
+          printf '%s  %s\n' \
+            f1e78d611ac432a495815a7ef7cd88f5dd9bcb60e229974acbf1d6eb4531fb4c \
+            "Source Code/daemon/assets/ps5debug.elf" | sha256sum --check
+          curl --fail --location --retry 3 \
+            "https://github.com/EchoStretch/ps5-app-dumper/releases/download/v2.10/ps5-app-dumper_v2.10.elf?cachebust=${GITHUB_RUN_ID}" \
+            -o "Source Code/daemon/assets/ps5-app-dumper.elf"
+          printf '%s  %s\n' \
+            c850f1df6f2787824d6ddeeed69ce4144e00569b32135973401c2985cfb0345b \
+            "Source Code/daemon/assets/ps5-app-dumper.elf" | sha256sum --check
+
+      - name: Materialize checked-in ELF loader payload
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          import re
+
+          header = pathlib.Path("Source Code/lib/elfldr.elf.h").read_text()
+          declaration = "static const unsigned char elfldr_elf[] = {"
+          if declaration not in header:
+              raise SystemExit("elfldr_elf byte array not found")
+          body = header.split(declaration, 1)[1].split("};", 1)[0]
+          payload = bytes(int(value, 16) for value in re.findall("0x([0-9a-fA-F]{2})", body))
+          if len(payload) != 97784 or payload[:4] != bytes([0x7f, 0x45, 0x4c, 0x46]) or payload[4] != 2 or payload[5] != 1 or payload[18:20] != bytes([0x3e, 0x00]):
+              raise SystemExit(f"unexpected embedded elfldr image: {len(payload)} bytes or invalid ELF header")
+          output = pathlib.Path("Source Code/util/assets/elfldr.elf")
+          output.parent.mkdir(parents=True, exist_ok=True)
+          output.write_bytes(payload)
+          print(f"Materialized {output}: {len(payload)} bytes")
+          PY
+
+      - name: Build legacy Byepervisor HEN helper
+        run: |
+          make -C "Source Code/bootstrapper/Byepervisor/hen" -j"$(nproc)" CXX="$PS5_PAYLOAD_SDK/bin/prospero-clang++ --target=x86_64-sie-ps5 --sysroot=$PS5_PAYLOAD_SDK/target -isystem $PS5_PAYLOAD_SDK/include -isystem $PS5_PAYLOAD_SDK" AS="$PS5_PAYLOAD_SDK/bin/prospero-clang --target=x86_64-sie-ps5 --sysroot=$PS5_PAYLOAD_SDK/target" OBJCOPY="$PS5_PAYLOAD_SDK/bin/prospero-objcopy" PS5_PAYLOAD_SDK="$PS5_PAYLOAD_SDK/"
+          test -s "Source Code/bootstrapper/Byepervisor/hen/hen.elf"
+          test -s "Source Code/bootstrapper/Byepervisor/hen/hen.bin"
+          readelf -h "Source Code/bootstrapper/Byepervisor/hen/hen.elf" | grep -q 'ELF64'
+
+      - name: Configure etaHEN-NG for PS5
+        run: |
+          cmake -S "Source Code" -B "Source Code/build/ci" -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$PS5_PAYLOAD_SDK/toolchain/prospero.cmake" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OBJCOPY="$PS5_PAYLOAD_SDK/bin/prospero-objcopy" \
+            -DV_FW=0x13600000
+
+      - name: Build embedded FPS payload
+        run: cmake --build "Source Code/build/ci" --target fps_elf --parallel "$(nproc)"
+
+      - name: Build etaHEN bootstrapper and embedded services
+        run: |
+          cmake --build "Source Code/build/ci" --target bootstrapper --parallel "$(nproc)"
+          test -s "Source Code/shellui/assets/etaHEN_toolbox.sxml"
+          test -s "Source Code/shellui/assets/etaHEN_Lite.sxml"
+          test -s "Source Code/shellui/assets/store.png"
+
+      - name: Build final etaHEN ELF entrypoint
+        run: |
+          cmake --build "Source Code/build/ci" --target etaHEN --parallel "$(nproc)"
+          test -s "Source Code/bin/etaHEN.elf"
+          readelf -h "Source Code/bin/etaHEN.elf" | grep -q 'ELF64'
+          readelf -h "Source Code/bin/etaHEN.elf" | grep -q 'Advanced Micro Devices X86-64'
+
+      - name: Validate and package ELF outputs
+        run: |
+          test -s "Source Code/bin/etaHEN.elf"
+          test -s "Source Code/bin/bootstrapper.elf.lzma"
+          mkdir -p dist
+          cp "Source Code/bin/etaHEN.elf" dist/etaHEN-NG.elf
+          cp "Source Code/bin/bootstrapper.elf.lzma" dist/etaHEN-NG-bootstrapper.elf.lzma
+          readelf -h dist/etaHEN-NG.elf | grep -q 'ELF64'
+          readelf -h dist/etaHEN-NG.elf | grep -q 'Advanced Micro Devices X86-64'
+          (cd dist && sha256sum etaHEN-NG.elf etaHEN-NG-bootstrapper.elf.lzma > SHA256SUMS)
+          cat > dist/BUILD-INFO.txt <<EOF
+          etaHEN-NG release candidate
+          etaHEN source: $GITHUB_SHA
+          kstuff-ng source: 81264f45cf0fe1cb920710e143f39dd968db46ea (EchoStretch upstream v1.04; etaHEN PID-bound readiness patch)
+          PS5 Payload SDK: v0.43
+          Primary payload: etaHEN.elf (unpacker entrypoint embedding the compressed bootstrapper)
+          Startup: exact firmware gate; embedded kstuff-ng only; PID-bound READY handshake; 30-second fail-closed timeout
+          Internal component: etaHEN-NG-bootstrapper.elf.lzma
+          Build target: PS5 13.60 SDK headers; runtime offsets are firmware-selected
+          kstuff FPKG policy: standard upstream default, 14.x optional profiles disabled
+          Hardware validation: not performed by CI
+          EOF
+
+      - name: Save release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: etaHEN-NG-release
+          path: |
+            dist/etaHEN-NG.elf
+            dist/etaHEN-NG-bootstrapper.elf.lzma
+            dist/SHA256SUMS
+            dist/BUILD-INFO.txt
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Check out release target
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: etaHEN-NG-release
+          path: dist
+
+      - name: Verify release artifacts
+        run: cd dist && sha256sum --check SHA256SUMS
+
+      - name: Publish experimental release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v2.5B-NG3
+        run: |
+          cat > dist/RELEASE-NOTES.md <<'EOF'
+          ## etaHEN-NG 2.5B-NG3 (experimental)
+
+          - Bundles kstuff-ng v1.04 from EchoStretch upstream commit 81264f45cf0fe1cb920710e143f39dd968db46ea, with etaHEN's PID-bound readiness patch applied at build time.
+          - Verifies the exact etaHEN firmware profile before kernel-facing startup work. The 66-code allowlist is checked in CI against all five userland offset lookup functions.
+          - On firmware 3.00 and newer, the bootstrapper loads only its embedded kstuff-ng; it ignores external kstuff overrides and legacy no_kstuff markers.
+          - Waits for a READY status written only after kstuff core initialization succeeds. Each status record includes the spawned kstuff PID and firmware code; stale records from previous processes are ignored.
+          - Stops before launching etaHEN services if kstuff reports an error, exits, reports a different firmware, or fails to become ready within 30 seconds. An already-active kstuff instance is a hard conflict; do not preload another kstuff payload.
+          - Optional FPKG/resume setup failures disable optional FPKG support for the session but do not prevent independent kstuff core initialization.
+          - The bundled kstuff-ng kernel-offset dispatcher contains 72 firmware tables spanning 1.00 through 14.23. This does not imply full etaHEN userland or feature support on every firmware in that range.
+          - The upstream kstuff-ng standard build keeps its optional 14.x FPKG profiles disabled; the standard FPKG policy stops at 13.60. This release does not enable the optional 14.x FPKG path.
+          - etaHEN's libhijacker userland offsets cover the published 11.00, 11.20, 11.60, 12.00, 12.02, 12.20, 12.40, 12.60, 12.70, 13.00, 13.20, 13.40, 13.42 and 13.60 profiles.
+          - SELF decryption pager-table mappings cover 10.20 through 13.60, including the 12.xx and 13.xx profiles. 11.40's pager mapping is known, but 11.40 is not enabled as a complete etaHEN profile because the source-backed Relapse profile set excludes it.
+          - etaHEN userland support above 13.60 is not claimed. The presence of newer kstuff tables alone is not sufficient to establish that support.
+          - This release has not been validated on console hardware. Treat it as experimental and do not load it alongside another active kstuff payload.
+          EOF
+          gh release create "$TAG" dist/etaHEN-NG.elf dist/etaHEN-NG-bootstrapper.elf.lzma dist/SHA256SUMS dist/BUILD-INFO.txt \
+            --target "$GITHUB_SHA" \
+            --title "etaHEN-NG 2.5B-NG3" \
+            --notes-file dist/RELEASE-NOTES.md \
+            --prerelease

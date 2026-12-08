@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Fail CI if etaHEN's runtime firmware gate drifts from its offset tables."""
+
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+
+def fail(message: str) -> None:
+    raise SystemExit(f"firmware-profile check failed: {message}")
+
+
+def read(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError as exc:
+        fail(f"cannot read {path}: {exc}")
+
+
+def braced_body(source: str, marker: str, label: str) -> str:
+    start = source.find(marker)
+    if start < 0:
+        fail(f"missing {label} declaration ({marker})")
+    brace = source.find("{", start)
+    if brace < 0:
+        fail(f"missing body for {label}")
+    depth = 0
+    for pos in range(brace, len(source)):
+        char = source[pos]
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return source[brace + 1 : pos]
+    fail(f"unterminated body for {label}")
+
+
+def case_set(body: str, pattern: str) -> set[int]:
+    return {int(match, 16) for match in re.findall(pattern, body)}
+
+
+def main() -> None:
+    root = Path(__file__).resolve().parents[1]
+    eta_root = root / "Source Code"
+    kstuff_root = root / "kstuff-ng"
+
+    offsets = read(eta_root / "libhijacker/source/offsets.cpp")
+    bootstrap = read(eta_root / "bootstrapper/source/main.cpp")
+    kstuff_offsets = read(kstuff_root / "src/core/offsets.c")
+    kstuff_main = read(kstuff_root / "src/main.c")
+    elfldr_header = read(eta_root / "bootstrapper/include/elfldr.h")
+    elfldr_impl = read(eta_root / "libelfldr/src/elfldr.c")
+    kstuff_table = kstuff_root / "src/core/offsets/13_60.h"
+
+    constants = {
+        name: int(value, 16)
+        for name, value in re.findall(
+            r"static constexpr uint32_t\s+(V[A-Z0-9]+)\s*=\s*(0x[0-9a-fA-F]+)\s*;",
+            offsets,
+        )
+    }
+    if "V1360" not in constants or constants["V1360"] != 0x13600000:
+        fail("V1360 must be defined as 0x13600000")
+    if "const uint32_t fw_code = sys_ver.version >> 16;" not in bootstrap:
+        fail("bootstrapper does not normalize the detected firmware code")
+    if "r0gdb_get_fw_version() >> 16" not in kstuff_main:
+        fail("kstuff does not normalize its independently detected firmware code")
+
+    table_names = (
+        "allproc",
+        "security_flags",
+        "qa_flags",
+        "utoken_flags",
+        "root_vnode",
+    )
+    table_sets: dict[str, set[int]] = {}
+    for name in table_names:
+        body = braced_body(offsets, f"size_t {name}()", name)
+        labels = re.findall(r"case\s+(V[A-Z0-9]+)\s*:", body)
+        unknown = sorted(set(labels) - constants.keys())
+        if unknown:
+            fail(f"{name} references undefined firmware constants: {unknown}")
+        table_sets[name] = {constants[label] >> 16 for label in labels}
+        if not table_sets[name]:
+            fail(f"{name} has no firmware cases")
+
+    reference = table_sets["allproc"]
+    for name, profiles in table_sets.items():
+        if profiles != reference:
+            missing = sorted(reference - profiles)
+            extra = sorted(profiles - reference)
+            fail(
+                f"{name} firmware set differs from allproc "
+                f"(missing={missing}, extra={extra})"
+            )
+
+    gate_body = braced_body(
+        bootstrap, "static bool is_supported_etaHEN_firmware", "etaHEN firmware gate"
+    )
+    gate = case_set(gate_body, r"case\s+(0x[0-9a-fA-F]+)\s*:")
+    if gate != reference:
+        missing = sorted(reference - gate)
+        extra = sorted(gate - reference)
+        fail(f"bootstrapper allowlist differs from offset tables "
+             f"(missing={missing}, extra={extra})")
+
+    dispatch_body = braced_body(kstuff_offsets, "int set_offsets(void)", "kstuff offset dispatcher")
+    kstuff_profiles = case_set(dispatch_body, r"case\s+(0x[0-9a-fA-F]+)\s*:")
+    missing_from_kstuff = sorted(gate - kstuff_profiles)
+    if missing_from_kstuff:
+        fail(f"kstuff lacks firmware dispatch cases: {missing_from_kstuff}")
+    if not kstuff_table.is_file():
+        fail("kstuff 13.60 offset table is missing")
+    if '#include "offsets/13_60.h"' not in kstuff_offsets:
+        fail("kstuff dispatcher does not include the 13.60 table")
+    if 0x1360 not in gate or 0x1360 not in kstuff_profiles:
+        fail("13.60 is not present in both etaHEN and kstuff dispatchers")
+
+    eta_status = re.search(
+        r'#define\s+ETAHEN_KSTUFF_STATUS_PATH\s+"([^"]+)"', bootstrap
+    )
+    kstuff_status = re.search(
+        r'#define\s+ETAHEN_KSTUFF_STATUS_PATH\s+"([^"]+)"', kstuff_main
+    )
+    if not eta_status or not kstuff_status or eta_status.group(1) != kstuff_status.group(1):
+        fail("etaHEN and kstuff status-file paths do not match")
+    if 'status_pid == (long)kstuff_pid' not in bootstrap:
+        fail("etaHEN does not bind readiness to the spawned kstuff PID")
+    if 'sscanf(status, "%31s %x %ld"' not in bootstrap:
+        fail("etaHEN status parser does not validate state, firmware and PID")
+    if 'snprintf(status, sizeof(status), "%s 0x%04x %ld\\n"' not in kstuff_main:
+        fail("kstuff status writer does not emit firmware, PID and a newline")
+    if 'write_startup_status("READY"' not in kstuff_main:
+        fail("kstuff does not emit a READY state")
+    if "if (kstuff_pid <= 0)" not in bootstrap:
+        fail("etaHEN does not reject failed kstuff spawns")
+    if "if (!wait_for_embedded_kstuff(kstuff_pid, fw_code))" not in bootstrap:
+        fail("etaHEN does not fail closed when kstuff readiness fails")
+    if "if (unlink(ETAHEN_KSTUFF_STATUS_PATH) < 0 && errno != ENOENT)" not in bootstrap:
+        fail("etaHEN does not fail closed when stale status cannot be removed")
+    if 'mkdir("/data/etaHEN", 0777);' not in bootstrap:
+        fail("bootstrapper does not create the status-file parent directory")
+    if "pid_t elfldr_spawn(" not in elfldr_header or "return pid;" not in braced_body(
+        elfldr_impl, "elfldr_spawn(", "elfldr_spawn"
+    ):
+        fail("elfldr_spawn no longer provides the child PID required by the handshake")
+    readiness_wait = bootstrap.find('if (!wait_for_embedded_kstuff(kstuff_pid, fw_code))')
+    utility_start = bootstrap.find('klog_printf("Starting Utility etaHEN services')
+    if readiness_wait < 0 or utility_start < 0 or readiness_wait > utility_start:
+        fail("etaHEN services are launched before kstuff readiness is verified")
+    core_init = kstuff_main.find("int rv = core_main(")
+    ready_write = kstuff_main.find('write_startup_status("READY"')
+    core_error = kstuff_main.find('write_startup_status("ERROR_CORE_INITIALIZATION"')
+    if core_init < 0 or ready_write < core_init or core_error < core_init:
+        fail("kstuff READY/error status is not gated on core_main initialization")
+
+    print(
+        "Firmware profiles OK: "
+        f"{len(reference)} etaHEN profiles match all five offset tables; "
+        f"kstuff contains {len(kstuff_profiles)} dispatch cases; "
+        "13.60 and PID-bound startup handshake verified."
+    )
+
+
+if __name__ == "__main__":
+    main()

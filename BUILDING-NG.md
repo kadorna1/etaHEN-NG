@@ -1,0 +1,122 @@
+# etaHEN-NG release build and firmware support
+
+## Current build baseline
+
+This working port builds the primary PS5 payload, `etaHEN-NG.elf`, through the
+unpacker target and bundles upstream kstuff-ng v1.04 from:
+
+- Repository: https://github.com/EchoStretch/kstuff-ng
+- Pinned commit: `81264f45cf0fe1cb920710e143f39dd968db46ea`
+- PS5 Payload SDK: v0.43 (SHA-256 verified)
+
+The release remains experimental until tested on physical PS5 hardware. The
+workflow applies `tools/patch_kstuff_ng.py` to the clean upstream checkout to
+add etaHEN's PID-bound startup readiness protocol, then runs firmware
+consistency checks before compiling.
+
+## Firmware detection and offset selection
+
+The bootstrapper calls `sceKernelGetProsperoSystemSwVersion()` before its
+kernel-facing etaHEN startup work, shifts the reported version by 16 bits, and
+requires an exact match in its firmware allowlist. CI verifies that this
+allowlist equals the union used by each of etaHEN's five libhijacker offset
+lookups:
+
+- `allproc`
+- `security_flags`
+- `qa_flags`
+- `utoken_flags`
+- `root_vnode`
+
+All five lookup functions currently contain the same **66 exact firmware
+profiles**, through 13.60. The allowlist is also checked to be a subset of
+kstuff-ng's own runtime offset dispatcher. Firmware 13.60 is represented as
+`V1360 = 0x13600000` in etaHEN and dispatcher code `0x1360` after the
+firmware code is shifted by 16 bits.
+
+The requested newer etaHEN userland profiles include 11.00, 11.20, 11.60,
+12.00, 12.02, 12.20, 12.40, 12.60, 12.70, 13.00, 13.20, 13.40, 13.42 and
+13.60. **11.40 is not a complete etaHEN userland profile** in this source set.
+
+The profiles were ported from the published
+[GronedWaffel/etahen-11.00-13.60 profile data](https://github.com/GronedWaffel/etahen-11.00-13.60/blob/89123ffbc9d14a4515c74800b00124595de60348/Source%20Code/include/port_firmware.h).
+That source explicitly marks some profiles as not hardware-confirmed. A
+successful compilation does not turn those profiles into hardware-validated
+support.
+
+## Bundled kstuff-ng startup sequence
+
+On firmware 3.00 and newer, the bootstrapper always uses its embedded
+kstuff-ng ELF. It does not load `/data/etaHEN/kstuff.elf`, and legacy
+`no_kstuff` marker files are ignored. Do not load an independent kstuff
+payload before etaHEN-NG; an existing kstuff instance is treated as a hard
+conflict and etaHEN services are not started.
+
+kstuff-ng performs its own R0GDB firmware detection and dispatches the
+corresponding kernel offset table. After `core_main()` has completed
+successfully and the core hook result is validated, it writes a status record
+to `/data/etaHEN/kstuff.status`:
+
+`READY <firmware-code> <process-id>`
+
+The bootstrapper accepts that record only when the PID matches the child it
+just spawned and the firmware code matches its own detection. Old status
+records from earlier payload processes cannot satisfy the handshake. The
+bootstrapper waits up to 30 seconds; an explicit error, process exit,
+firmware mismatch, status-file failure or timeout stops startup before the
+utility and main etaHEN services are launched.
+
+Optional FPKG/resume setup failures disable the optional FPKG feature for that
+session without preventing the independent kstuff core from initializing. A
+detected already-active kstuff instance remains a hard conflict. Firmware
+below 3.00 continues through the existing Byepervisor path.
+
+## kstuff-ng firmware coverage
+
+The pinned upstream kstuff-ng revision contains **72 firmware offset dispatch cases**
+spanning 1.00 through 14.23. This describes kstuff's kernel offset dispatcher;
+it does not imply that etaHEN's userland, all optional features, or the
+complete etaHEN release supports every firmware in that range.
+
+The standard kstuff-ng build leaves its optional 14.x FPKG profiles disabled.
+The release does not enable that optional path, and etaHEN userland support
+above 13.60 is not claimed.
+
+## SELF decryption pager-table coverage
+
+The SELF decryption path also requires a firmware-specific pager-table RVA in
+`libSelfDecryptor/source/selfpager.c`. The current table covers:
+
+- 10.20, 10.40 and 10.60: `0xDE04F0`
+- 11.00 and 11.20: `0xDF1940`
+- 11.40 and 11.60: `0xDF1960`
+- 12.00, 12.02, 12.20, 12.40, 12.60 and 12.70: `0xDF2860`
+- 13.00 and 13.20: `0xE038D0`
+- 13.40, 13.42 and 13.60: `0xE03910`
+
+These pager-table RVAs are based on
+[ps5-payload-dev/ftpsrv self-prospero.c](https://github.com/ps5-payload-dev/ftpsrv/blob/master/self-prospero.c).
+The existence of the 11.40 pager mapping does not make 11.40 a complete
+etaHEN profile.
+
+## CI invariants and build
+
+The workflow runs `tools/check_firmware_profiles.py` before compiling. It
+checks that:
+
+1. The five etaHEN userland offset functions have identical firmware case sets.
+2. The bootstrapper allowlist matches those five functions exactly.
+3. kstuff-ng has a dispatcher entry and table file for every etaHEN profile,
+   including 13.60.
+4. etaHEN and kstuff use the same readiness-status path.
+5. The status writer emits a newline-terminated firmware/PID record and the
+   bootstrapper validates the child PID before accepting READY.
+
+The release pipeline also checksum-verifies the PS5 Payload SDK, the pinned
+PS5Debug and app-dumper payloads, then validates the final x86-64 ELF and its
+SHA-256 manifest. On a push to main with `[release]` in the commit message,
+it publishes the experimental `v2.5B-NG3` GitHub prerelease.
+
+CI success confirms compilation and packaging only. **No physical PS5
+hardware validation has been performed for the NG3 startup changes.** Test
+with a recovery path and do not preload another kstuff build.
