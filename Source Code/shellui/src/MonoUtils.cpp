@@ -580,6 +580,7 @@ bool LoadSettings()
 	  const char* overlay_cpu = ini_parser_get(&parser, "Settings.overlay_cpu", "1");
 	  const char* overlay_gpu = ini_parser_get(&parser, "Settings.overlay_gpu", "1");
 	  const char* overlay_fps = ini_parser_get(&parser, "Settings.overlay_fps", "0");
+	  const char* overlay_fps_style = ini_parser_get(&parser, "Settings.overlay_fps_style", "");
 	  const char* overlay_ip = ini_parser_get(&parser, "Settings.overlay_ip", "0");
 	  const char* overlay_position = ini_parser_get(&parser, "Settings.Overlay_pos", "0"); // 0: Top-Left, 1: Top-Right, 2: Bottom-Left, 3: Bottom-Right
 	  const char* overlay_kstuff = ini_parser_get(&parser, "Settings.overlay_kstuff", "0");
@@ -621,10 +622,21 @@ bool LoadSettings()
 	global_conf.overlay_ram = overlay_ram ? atoi(overlay_ram) : 1;
 	global_conf.overlay_cpu = overlay_cpu ? atoi(overlay_cpu) : 1;
 	global_conf.overlay_gpu = overlay_gpu ? atoi(overlay_gpu) : 1;
-	global_conf.overlay_fps = overlay_fps ? atoi(overlay_fps) : 0;
-  if (global_conf.overlay_fps ){
-      touch_file("/system_tmp/fps_enabled");
-  }
+	global_conf.overlay_fps_style = overlay_fps_style && overlay_fps_style[0]
+	  ? atoi(overlay_fps_style) : (overlay_fps && atoi(overlay_fps) ? 1 : 0);
+	if (global_conf.overlay_fps_style < 0 || global_conf.overlay_fps_style > 2)
+	  global_conf.overlay_fps_style = 0;
+	global_conf.overlay_fps = global_conf.overlay_fps_style != 0;
+	if (global_conf.overlay_fps_style == 1) {
+	  touch_file("/system_tmp/fps_enabled");
+	} else {
+	  unlink("/system_tmp/fps_enabled");
+	}
+	if (global_conf.overlay_fps_style == 2) {
+	  touch_file("/system_tmp/onionhen_fps_enabled");
+	} else {
+	  unlink("/system_tmp/onionhen_fps_enabled");
+	}
 	global_conf.overlay_ip = overlay_ip ? atoi(overlay_ip) : 0;
 
     //apply ovelay pos  values
@@ -738,6 +750,7 @@ bool SaveSettings()
   buff += "overlay_cpu=" + std::to_string(global_conf.overlay_cpu) + "\n";
   buff += "overlay_gpu=" + std::to_string(global_conf.overlay_gpu) + "\n";
   buff += "overlay_fps=" + std::to_string(global_conf.overlay_fps) + "\n";
+  buff += "overlay_fps_style=" + std::to_string(global_conf.overlay_fps_style) + "\n";
   buff += "overlay_ip=" + std::to_string(global_conf.overlay_ip) + "\n";
   buff += "overlay_kstuff=" + std::to_string(global_conf.overlay_kstuff) + "\n";
   buff += "enable_kstuff_on_close=" + std::to_string(global_conf.enable_kstuff_on_close) + "\n";

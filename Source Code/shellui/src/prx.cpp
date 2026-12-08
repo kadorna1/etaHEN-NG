@@ -26,6 +26,7 @@ along with this program; see the file COPYING. If not, see
 #include <cstdint>
 #include <iostream>
 #include "webserver.hpp"
+#include <onion/fps_sample.h>
 
 #include <unistd.h>
 #include <util.hpp>
@@ -544,6 +545,19 @@ void OnRender_Hook(MonoObject* instance)
         if (global_conf.overlay_fps) {
             // Update FPS value
             std::string current_fps = fps_string.load();
+            if (global_conf.overlay_fps_style == 2) {
+                OnionFpsSample sample{};
+                if (onion_fps_read(&sample) == 0 && sample.fps >= 1.0f) {
+                    char formatted[16];
+                    if (sample.fps >= 100.0f)
+                        snprintf(formatted, sizeof(formatted), "%.0f", sample.fps);
+                    else
+                        snprintf(formatted, sizeof(formatted), "%.1f", sample.fps);
+                    current_fps = formatted;
+                } else {
+                    current_fps = "--";
+                }
+            }
             fps_value = Invoke<MonoObject*>(pui_img, mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Widget"), Get_Property<MonoObject*>(pui_img, "Sce.PlayStation.PUI.UI2", "Scene", Game, "RootWidget"), "FindWidgetByName", mono_string_new(Root_Domain, "id_fps_value"));
             Set_Property(mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label"), fps_value, "Text", mono_string_new(Root_Domain, current_fps.c_str()));
         }

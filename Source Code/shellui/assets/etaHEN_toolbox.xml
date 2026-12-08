@@ -33,7 +33,11 @@
              <list_item id="id_overlay_pos_3" title="Bottom Left" value="2"/>
              <list_item id="id_overlay_pos_4" title="Bottom Right" value="3"/>
            </list>
-           <toggle_switch id="id_overlay_fps" title="*Experimental* PS4 FPS Section" description="Toggle the FPS Section from the game overlay NOTE: not for regular use yet" value="0"/> 
+           <list id="id_overlay_fps_style" title="FPS Counter Style" second_title="Choose the FPS counter or turn it off">
+             <list_item id="id_overlay_fps_style_off" title="Off" value="0"/>
+             <list_item id="id_overlay_fps_style_etahen" title="etaHEN" value="1"/>
+             <list_item id="id_overlay_fps_style_onionhen" title="OnionHEN" value="2"/>
+           </list>
            <toggle_switch id="id_overlay_gpu" title="GPU Section" description="Toggle the GPU Section from the game overlay" value="0"/>
            <toggle_switch id="id_overlay_cpu" title="CPU Section" description="Toggle the CPU Section from the game overlay" value="0"/>
            <toggle_switch id="id_all_cpu_usage" title="Show ALL CPU Core Usage" description="Toggle the advanced CPU usage from the game overlay" value="0"/>

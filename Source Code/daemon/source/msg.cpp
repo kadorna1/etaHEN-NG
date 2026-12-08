@@ -406,13 +406,19 @@ void LoadSettings() {
       ini_parser_get(&parser, "Settings.enable_fan_speed", "0");
     const char* overlay_fps =
       ini_parser_get(&parser, "Settings.overlay_fps", "0");
+    const char* overlay_fps_style =
+      ini_parser_get(&parser, "Settings.overlay_fps_style", "");
 
     etaHEN_log("fan_threshold: %s", fan_threshold);
     etaHEN_log("enable_fan_speed: %s", enable_fan_speed);
     
     global_conf.fan_threshold = fan_threshold ? atoi(fan_threshold) : 77;
     global_conf.enable_fan_speed = enable_fan_speed ? atoi(enable_fan_speed) : 0;
-    global_conf.overlay_fps = overlay_fps ? atoi(overlay_fps) : 0;
+    global_conf.overlay_fps_style = overlay_fps_style && overlay_fps_style[0]
+      ? atoi(overlay_fps_style) : (overlay_fps && atoi(overlay_fps) ? 1 : 0);
+    if (global_conf.overlay_fps_style < 0 || global_conf.overlay_fps_style > 2)
+      global_conf.overlay_fps_style = 0;
+    global_conf.overlay_fps = global_conf.overlay_fps_style != 0;
     global_conf.libhijacker_cheats =
       libhijacker_cheats_str ? atoi(libhijacker_cheats_str) : 0;
     global_conf.PS5Debug = PS5Debug_str ? atoi(PS5Debug_str) : 0;

@@ -226,6 +226,7 @@ typedef struct etaHENSettings_t
     bool overlay_cpu = true;
 	bool overlay_ram = true;
     bool overlay_fps = false;
+    int overlay_fps_style = 0; // 0: off, 1: etaHEN, 2: OnionHEN
     bool overlay_ip = false;
     bool overlay_kstuff = false;
     bool overlay_kstuff_active = false;

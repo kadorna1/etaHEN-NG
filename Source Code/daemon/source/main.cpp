@@ -299,6 +299,7 @@ int ItemzLaunchByUri(const char* uri) {
 bool cmd_enable_toolbox();
 void LoadSettings();
 bool is_800 = false;
+void start_onion_fps_sampler();
 int main() {
     char buz[255];
     pthread_t fifo_thr = nullptr;
@@ -337,6 +338,7 @@ int main() {
 
 
     LoadSettings();
+    start_onion_fps_sampler();
 
 #if 0
     // Check if running on a test kit

@@ -188,8 +188,12 @@ void CreateGameWidget(CreateWidget widget) {
 
     case CREATE_FPS_OVERLAY:
         configs = {
-            {"id_fps_label", global_conf.overlay_fps_x, global_conf.overlay_fps_y, "FPS:", 1, 1.0f, 0.0f, 1.0f, 1.0f},       // Magenta + Bold
-            {"id_fps_value", global_conf.overlay_fps_x + 70.0f, global_conf.overlay_fps_y, "--- FPS", 0, 1.0f, 1.0f, 1.0f, 1.0f}     // White
+            {"id_fps_label", global_conf.overlay_fps_x, global_conf.overlay_fps_y,
+             global_conf.overlay_fps_style == 2 ? "FPS" : "FPS:", 1,
+             global_conf.overlay_fps_style == 2 ? 1.0f : 1.0f,
+             global_conf.overlay_fps_style == 2 ? 0.90f : 0.0f,
+             global_conf.overlay_fps_style == 2 ? 0.0f : 1.0f, 1.0f},
+            {"id_fps_value", global_conf.overlay_fps_x + 70.0f, global_conf.overlay_fps_y, "---", 0, 1.0f, 1.0f, 1.0f, 1.0f}
         };
         break;
     case CREATE_IP_OVERLAY:
@@ -212,8 +216,12 @@ void CreateGameWidget(CreateWidget widget) {
             {"id_ram_label", global_conf.overlay_ram_x, global_conf.overlay_ram_y, "RAM", 1, 0.0f, 1.0f, 1.0f, 1.0f},        // Cyan + Bold
             {"id_ram_value", global_conf.overlay_ram_x + 70.0f, global_conf.overlay_ram_y, "----- MB", 0, 1.0f, 0.6f, 0.0f, 1.0f},    // Orange
             // FPS Overlay
-			{"id_fps_label", global_conf.overlay_fps_x, global_conf.overlay_fps_y, "FPS:", 1, 1.0f, 0.0f, 1.0f, 1.0f},       // Magenta + Bold
-            {"id_fps_value", global_conf.overlay_fps_x + 70.0f, global_conf.overlay_fps_y, "--- FPS", 0, 1.0f, 1.0f, 1.0f, 1.0f},     // White
+            {"id_fps_label", global_conf.overlay_fps_x, global_conf.overlay_fps_y,
+             global_conf.overlay_fps_style == 2 ? "FPS" : "FPS:", 1,
+             global_conf.overlay_fps_style == 2 ? 1.0f : 1.0f,
+             global_conf.overlay_fps_style == 2 ? 0.90f : 0.0f,
+             global_conf.overlay_fps_style == 2 ? 0.0f : 1.0f, 1.0f},
+            {"id_fps_value", global_conf.overlay_fps_x + 70.0f, global_conf.overlay_fps_y, "---", 0, 1.0f, 1.0f, 1.0f, 1.0f},
 
             { "id_ip_label", global_conf.overlay_ip_x, global_conf.overlay_ip_y, "IP:", 1, 0.0f, 1.0f, 0.0f, 1.0f },       // Green + Bold
             { "id_ip_value", global_conf.overlay_ip_x + 70.0f, global_conf.overlay_ip_y, "---.---.---.---", 0, 1.0f, 1.0f, 1.0f, 1.0f }     // White
@@ -1194,21 +1202,24 @@ int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
 
         global_conf.overlay_ram = !global_conf.overlay_ram;
     }
-    else if (id == "id_overlay_fps") {
-		if (atoi(value.c_str()) == global_conf.overlay_fps) {
-			return oOnPress(Instance, element, e);
-		}
-        if (!atoi(value.c_str())) {
-			RemoveGameWidget(REMOVE_FPS_OVERLAY);
-            unlink("/system_tmp/fps_enabled");
-            
-        }
-        else {
-			CreateGameWidget(CREATE_FPS_OVERLAY);
-            touch_file("/system_tmp/fps_enabled");
-        }
+    else if (id == "id_overlay_fps_style") {
+        int style = atoi(value.c_str());
+        if (style < 0 || style > 2)
+            style = 0;
+        if (style == global_conf.overlay_fps_style)
+            return oOnPress(Instance, element, e);
 
-        global_conf.overlay_fps = !global_conf.overlay_fps;
+        RemoveGameWidget(REMOVE_FPS_OVERLAY);
+        unlink("/system_tmp/fps_enabled");
+        unlink("/system_tmp/onionhen_fps_enabled");
+        global_conf.overlay_fps_style = style;
+        global_conf.overlay_fps = style != 0;
+        if (style == 1)
+            touch_file("/system_tmp/fps_enabled");
+        else if (style == 2)
+            touch_file("/system_tmp/onionhen_fps_enabled");
+        if (global_conf.overlay_fps)
+            CreateGameWidget(CREATE_FPS_OVERLAY);
     }
     else if (id == "id_overlay_ip") {
 		if (atoi(value.c_str()) == global_conf.overlay_ip) {
@@ -2326,8 +2337,8 @@ int OnPreCreate_Hook(MonoObject* Instance, MonoObject* element) {
     else if (id == "id_overlay_gpu") {
 		s_MonoText = mono_string_new(Root_Domain, global_conf.overlay_gpu ? "1" : "0");
     }
-    else if (id == "id_overlay_fps") {
-		s_MonoText = mono_string_new(Root_Domain, global_conf.overlay_fps ? "1" : "0");
+    else if (id == "id_overlay_fps_style") {
+		s_MonoText = mono_string_new(Root_Domain, std::to_string(global_conf.overlay_fps_style).c_str());
     }
 	else if (id == "id_overlay_ip") {
         s_MonoText = mono_string_new(Root_Domain, global_conf.overlay_ip ? "1" : "0");
