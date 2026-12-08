@@ -32,6 +32,7 @@ along with this program; see the file COPYING. If not, see
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <signal.h>
+#include <chrono>
 extern "C"{
 #include <ps5/kernel.h>
 }
@@ -55,6 +56,9 @@ MonoString* (*getIpMacHost)(uint64_t inst, SceNetIfName name) = nullptr;
 bool (*boot_orig)(MonoString* uri, int opt, MonoString* titleIdForBootAction) = nullptr;
 void (*OnShareButton_orig)(MonoObject* data) = nullptr;
 bool (*boot_orig_2)(MonoString* uri, int opt) = nullptr;
+bool uses_old_debug_settings_route = false;
+void (*DebugSettings_GetModel_orig)(MonoObject* instance, MonoObject* param, MonoObject* promise) = nullptr;
+void (*ReactNavigatorManager_UpdateNavigationState_orig)(MonoObject* instance, MonoObject* state) = nullptr;
 
 void (*CaptureScreen_orig_old)(MonoObject * inst, int userId, long deviceId, int capType, MonoObject* capacityInfo) = nullptr;
 void (*CaptureScreen_orig_new)(MonoObject * inst, int userId, long deviceId, int capType, MonoString* format, MonoObject* capacityInfo) = nullptr;
@@ -2572,6 +2576,10 @@ bool handle_uri_boot_common(MonoString* uri, int opt, MonoString* titleIdForBoot
     return false; // No redirect needed
   }
   
+  namespace {
+  std::string rewrite_debug_settings_route(const std::string& uri);
+  }
+
   bool uri_boot_hook(MonoString* uri, int opt, MonoString* titleIdForBootAction) {
     if(handle_uri_boot_common(uri, opt, titleIdForBootAction)) {
         if(global_conf.lite_mode) {
@@ -2584,11 +2592,19 @@ bool handle_uri_boot_common(MonoString* uri, int opt, MonoString* titleIdForBoot
         if(uri_string == "etaHEN?Dump") {
           return boot_orig(mono_string_new(Root_Domain, "pshomeui:navigateToHome?bootCondition=psButton"),  opt, titleIdForBootAction);
         }
-      // Redirect to debug settings
-      return boot_orig(mono_string_new(Root_Domain, "pssettings:play?mode=settings&function=debug_settings"), opt, titleIdForBootAction);
+      // Redirect to the legacy Toolbox host on firmware with the RN settings route.
+      const char* settings_uri = uses_old_debug_settings_route
+          ? "pssettings:play?mode=settings&function=debug_settings_old"
+          : "pssettings:play?mode=settings&function=debug_settings";
+      return boot_orig(mono_string_new(Root_Domain, settings_uri), opt, titleIdForBootAction);
     }
     
-    return boot_orig(uri, opt, titleIdForBootAction);
+    const std::string original_uri = Mono_to_String(uri);
+    const std::string rewritten_uri = rewrite_debug_settings_route(original_uri);
+    return boot_orig(rewritten_uri == original_uri
+        ? uri
+        : mono_string_new(Root_Domain, rewritten_uri.c_str()),
+        opt, titleIdForBootAction);
   }
   
   bool uri_boot_hook_2(MonoString* uri, int opt) {
@@ -2608,10 +2624,144 @@ bool handle_uri_boot_common(MonoString* uri, int opt, MonoString* titleIdForBoot
         return boot_orig_2(mono_string_new(Root_Domain, "pshomeui:navigateToHome?bootCondition=psButton"),  opt);
       }
 
-      return boot_orig_2(mono_string_new(Root_Domain, "pssettings:play?function=debug_settings"),  opt);
+      const char* settings_uri = uses_old_debug_settings_route
+          ? "pssettings:play?function=debug_settings_old"
+          : "pssettings:play?function=debug_settings";
+      return boot_orig_2(mono_string_new(Root_Domain, settings_uri), opt);
     }
     
-    return boot_orig_2(uri, opt);
+    const std::string original_uri = Mono_to_String(uri);
+    const std::string rewritten_uri = rewrite_debug_settings_route(original_uri);
+    return boot_orig_2(rewritten_uri == original_uri
+        ? uri
+        : mono_string_new(Root_Domain, rewritten_uri.c_str()),
+        opt);
+  }
+
+  namespace {
+  constexpr auto kLegacyDebugSettingsDebounce = std::chrono::milliseconds(750);
+  std::chrono::steady_clock::time_point last_legacy_debug_settings_navigation{};
+
+  bool should_debounce_legacy_debug_settings_navigation() {
+    const auto now = std::chrono::steady_clock::now();
+    if (last_legacy_debug_settings_navigation.time_since_epoch().count() != 0 &&
+        now - last_legacy_debug_settings_navigation < kLegacyDebugSettingsDebounce) {
+      return true;
+    }
+    last_legacy_debug_settings_navigation = now;
+    return false;
+  }
+
+  std::string mono_object_to_string(MonoObject* object) {
+    if (!object || !mono_object_get_class) {
+      return {};
+    }
+
+    MonoClass* klass = mono_object_get_class(object);
+    MonoString* value = klass ? Invoke<MonoString*>(nullptr, klass, object, "ToString") : nullptr;
+    return value ? Mono_to_String(value) : std::string{};
+  }
+
+  std::string rewrite_debug_settings_route(const std::string& uri) {
+    if (!uses_old_debug_settings_route) {
+      return uri;
+    }
+
+    constexpr char kCurrentRoute[] = "function=debug_settings";
+    constexpr char kLegacyRoute[] = "function=debug_settings_old";
+    const size_t route_pos = uri.find(kCurrentRoute);
+    if (route_pos == std::string::npos) {
+      return uri;
+    }
+
+    const size_t value_end = route_pos + sizeof(kCurrentRoute) - 1;
+    if (value_end < uri.size() && uri[value_end] != '&' && uri[value_end] != '#') {
+      return uri;
+    }
+
+    std::string rewritten = uri;
+    rewritten.replace(route_pos, sizeof(kCurrentRoute) - 1, kLegacyRoute);
+    return rewritten;
+  }
+
+  bool open_legacy_debug_settings(const char* source) {
+    if (should_debounce_legacy_debug_settings_navigation()) {
+      shellui_log("[DBG-NAV] duplicate legacy Toolbox route suppressed (%s)", source);
+      return true;
+    }
+
+    MonoString* uri = mono_string_new
+        ? mono_string_new(Root_Domain, "pssettings:play?function=debug_settings_old")
+        : nullptr;
+    bool result = false;
+    if (uri && boot_orig) {
+      result = boot_orig(uri, 0, nullptr);
+    } else if (uri && boot_orig_2) {
+      result = boot_orig_2(uri, 0);
+    }
+
+    shellui_log("[DBG-NAV] native DebugSettings -> legacy Toolbox via %s: ret=%d boot3=%d boot2=%d",
+                source, result ? 1 : 0, boot_orig != nullptr, boot_orig_2 != nullptr);
+    if (!result) {
+      last_legacy_debug_settings_navigation = {};
+    }
+    return result;
+  }
+  } // namespace
+
+  void DebugSettings_GetModel_Hook(MonoObject* instance, MonoObject* param,
+                                   MonoObject* promise) {
+    if (!uses_old_debug_settings_route) {
+      if (DebugSettings_GetModel_orig) {
+        DebugSettings_GetModel_orig(instance, param, promise);
+      }
+      return;
+    }
+
+    std::string param_text = mono_object_to_string(param);
+    std::string page_id;
+    if (param && mono_object_get_class && mono_string_new) {
+      MonoClass* param_class = mono_object_get_class(param);
+      MonoString* page_key = mono_string_new(Root_Domain, "pageId");
+      MonoObject* page_value = param_class && page_key
+          ? Invoke<MonoObject*>(nullptr, param_class, param, "GetValue", page_key)
+          : nullptr;
+      page_id = mono_object_to_string(page_value);
+    }
+
+    shellui_log("[DBG-GETMODEL] pageId=%s param=%s",
+                page_id.empty() ? "<empty>" : page_id.c_str(),
+                param_text.empty() ? "<empty>" : param_text.c_str());
+
+    if (page_id == "id_debug_settings" ||
+        param_text.find("id_debug_settings") != std::string::npos) {
+      open_legacy_debug_settings("GetModel");
+      return;
+    }
+
+    if (DebugSettings_GetModel_orig) {
+      DebugSettings_GetModel_orig(instance, param, promise);
+    }
+  }
+
+  void ReactNavigatorManager_UpdateNavigationState_Hook(MonoObject* instance,
+                                                         MonoObject* state) {
+    const std::string state_text = mono_object_to_string(state);
+    const bool native_debug_settings_state =
+        state_text.find("DebugSettingsScreen") != std::string::npos ||
+        state_text.find("ps5:settings:debug settings") != std::string::npos;
+    if (uses_old_debug_settings_route && native_debug_settings_state &&
+        state_text.find("DebugSettingsOldScreen") == std::string::npos &&
+        state_text.find("ps5:settings:debug settings old") == std::string::npos) {
+      shellui_log("[DBG-NAV] intercept native DebugSettingsScreen state: %s",
+                  state_text.c_str());
+      open_legacy_debug_settings("UpdateNavigationState");
+      return;
+    }
+
+    if (ReactNavigatorManager_UpdateNavigationState_orig) {
+      ReactNavigatorManager_UpdateNavigationState_orig(instance, state);
+    }
   }
 
   GamePadData GetData_hook(int deviceIndex) {

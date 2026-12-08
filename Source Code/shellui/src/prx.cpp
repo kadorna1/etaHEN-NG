@@ -920,7 +920,10 @@ int main(int argc, char const *argv[]) {
   sceKernelGetProsperoSystemSwVersion(&sw);
   is_3xx = (sw.version < 0x4000042);
   is_6xx = (sw.version >= 0x6000000);
-  shellui_log("System Software Version: %s is_3xx: %s", sw.version_str, is_3xx ? "Yes" : "No");
+  uses_old_debug_settings_route = (sw.version >= 0x11000000);
+  shellui_log("System Software Version: %s is_3xx: %s debug_settings_old_route: %s",
+              sw.version_str, is_3xx ? "Yes" : "No",
+              uses_old_debug_settings_route ? "Yes" : "No");
 
 #if 0
   sceLncUtilLaunchApp_dyn = reinterpret_cast<SceLncUtilLaunchAppType>(reinterpret_cast<uintptr_t>(sceSystemServiceLaunchApp) + is_3xx ? 0x1250 : 0x1260));
@@ -1194,6 +1197,35 @@ int main(int argc, char const *argv[]) {
       if (!boot_orig_2) {
         notify("failed to detour Func Set4");
       }
+    }
+
+    if (uses_old_debug_settings_route) {
+      uint64_t update_navigation_state_addr = Get_Address_of_Method(
+          REACTPUI_img, "ReactNative.Views.UI3.View", "ReactNavigatorManager",
+          "UpdateNavigationState", 1);
+      if (update_navigation_state_addr) {
+        ReactNavigatorManager_UpdateNavigationState_orig =
+            (void (*)(MonoObject*, MonoObject*))DetourFunction(
+                update_navigation_state_addr,
+                (void*)&ReactNavigatorManager_UpdateNavigationState_Hook);
+      }
+      shellui_log("[Toolbox-Route] ReactNavigatorManager.UpdateNavigationState target=%s install=%s",
+                  update_navigation_state_addr ? "found" : "missing",
+                  ReactNavigatorManager_UpdateNavigationState_orig ? "success" : "failed");
+
+      uint64_t debug_settings_get_model_addr = Get_Address_of_Method(
+          ReactNativeShellAppReactNativeShellApp_img,
+          "ReactNative.Modules.ShellUI.Settings", "DebugSettingsModule",
+          "GetModel", 2);
+      if (debug_settings_get_model_addr) {
+        DebugSettings_GetModel_orig =
+            (void (*)(MonoObject*, MonoObject*, MonoObject*))DetourFunction(
+                debug_settings_get_model_addr,
+                (void*)&DebugSettings_GetModel_Hook);
+      }
+      shellui_log("[Toolbox-Route] DebugSettingsModule.GetModel target=%s install=%s",
+                  debug_settings_get_model_addr ? "found" : "missing",
+                  DebugSettings_GetModel_orig ? "success" : "failed");
     }
 
     CaptureScreen_orig_old = (void( * )(MonoObject *, int, long, int, MonoObject * )) DetourFunction(Get_Address_of_Method(capture_menu, capture_namespace.c_str(), capture_controller.c_str(), capture_screen.c_str(), 4), (void * )&CaptureScreen_old);
