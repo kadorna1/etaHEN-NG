@@ -325,6 +325,12 @@ void patch_bundle_strings(unsigned char* buffer, int* size_ptr, int actual_size)
   
   // Replace "Debug Settings" with "etaHEN Toolbox"
   int count = replace_all(buffer, size_ptr, actual_size, "Debug Settings", "etaHEN Toolbox");
+  static unsigned int toolbox_bundle_trace_count = 0;
+  const unsigned int trace_index = toolbox_bundle_trace_count++;
+  if (trace_index < 128 || count > 0) {
+      shellui_log("[Toolbox-Diag] bundle patch #%u: size=%d replacements=%d new_size=%d",
+                  trace_index, actual_size, count, *size_ptr);
+  }
 #if SHELL_DEBUG == 1
   if (count > 0) {
       shellui_log("patch_bundle_strings: Replaced %d occurrences of 'Debug Settings' with 'etaHEN Toolbox'", count);
@@ -2087,6 +2093,15 @@ uint64_t GetManifestResourceStream_Hook(uint64_t inst, MonoString* FileName) {
     
     std::string new_xml_string;
     std::string resourceName = Mono_to_String(FileName);
+    static unsigned int toolbox_resource_trace_count = 0;
+    const unsigned int trace_index = toolbox_resource_trace_count++;
+    if (trace_index < 128 ||
+        resourceName.find("Debug") != std::string::npos ||
+        resourceName.find("debug") != std::string::npos) {
+        shellui_log("[Toolbox-Diag] manifest request #%u: %s (expected_match=%d)",
+                    trace_index, resourceName.c_str(),
+                    resourceName == debug_settings_xml);
+    }
 
 #if SHELL_DEBUG==1 
     shellui_log("GetManifestResourceStream_Hook: %s", resourceName.c_str());
@@ -2144,6 +2159,8 @@ uint64_t GetManifestResourceStream_Hook(uint64_t inst, MonoString* FileName) {
     if (is_debug_settings) {
         LoadSettings();
         new_xml_string = global_conf.lite_mode ? dec_list_xml_str : dec_xml_str;
+        shellui_log("[Toolbox-Diag] serving toolbox XML: lite=%d bytes=%d",
+                    global_conf.lite_mode, static_cast<int>(new_xml_string.size()));
        // shellui_log("Lite mode is %s", global_conf.lite_mode ? "enabled" : "disabled");
     }
     else if (is_hb_loader){

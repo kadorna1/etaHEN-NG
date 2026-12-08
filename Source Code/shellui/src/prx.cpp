@@ -1221,6 +1221,9 @@ int main(int argc, char const *argv[]) {
     }
 
     GetManifestResourceStream_Original = (uint64_t( * )(uint64_t, MonoString * ))(DetourFunction(method, (void * ) & GetManifestResourceStream_Hook));
+    shellui_log("[Toolbox-Diag] manifest hook target=%s install=%s",
+                method ? "found" : "missing",
+                GetManifestResourceStream_Original ? "success" : "failed");
     if (!GetManifestResourceStream_Original) {
       notify("Failed to detour Func Set9");
     }
