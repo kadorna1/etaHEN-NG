@@ -33,7 +33,7 @@
              <list_item id="id_overlay_pos_3" title="Bottom Left" value="2"/>
              <list_item id="id_overlay_pos_4" title="Bottom Right" value="3"/>
            </list>
-           <list id="id_overlay_fps_style" title="FPS Counter Style" second_title="Choose the FPS counter or turn it off">
+           <list id="id_overlay_fps_style" title="FPS Counter Style" second_title="Choose a style or turn it off. Restart an open game after changing styles.">
              <list_item id="id_overlay_fps_style_off" title="Off" value="0"/>
              <list_item id="id_overlay_fps_style_etahen" title="etaHEN" value="1"/>
              <list_item id="id_overlay_fps_style_onionhen" title="OnionHEN" value="2"/>
