@@ -93,10 +93,19 @@ pt_resolve(pid_t pid, const char* nid) {
   intptr_t addr;
   unsigned int libkernel_handle = 0;
   unsigned int libkernel_sys_handle = 0;
+  unsigned int libkernel_web_handle = 0;
+  unsigned int target_eboot_handle = 0;
+  unsigned int self_libkernel_handle = 0;
   int libkernel_rc;
   int libkernel_sys_rc;
+  int libkernel_web_rc;
+  int target_eboot_rc;
+  int self_libkernel_rc;
   int libkernel_errno = 0;
   int libkernel_sys_errno = 0;
+  int libkernel_web_errno = 0;
+  int target_eboot_errno = 0;
+  int self_libkernel_errno = 0;
 
   if((addr=kernel_dynlib_resolve(pid, 0x1, nid))) {
     return addr;
@@ -122,10 +131,34 @@ pt_resolve(pid_t pid, const char* nid) {
     return addr;
   }
 
+  libkernel_web_rc = kernel_dynlib_handle(pid, "libkernel_web.sprx",
+                                           &libkernel_web_handle);
+  if(libkernel_web_rc) {
+    libkernel_web_errno = errno;
+  } else if(libkernel_web_handle != 0x1 &&
+            libkernel_web_handle != 0x2001 &&
+            (addr=kernel_dynlib_resolve(pid, libkernel_web_handle, nid))) {
+    return addr;
+  }
+
   if(strcmp(nid, "HoLVWNanBBc") == 0) {
-    klog_printf("pt_resolve: syscall NID unresolved (pid=%d libkernel_rc=%d handle=0x%x errno=%d libkernel_sys_rc=%d handle=0x%x errno=%d)\n",
+    target_eboot_rc = kernel_dynlib_handle(pid, "eboot.bin",
+                                           &target_eboot_handle);
+    if(target_eboot_rc) {
+      target_eboot_errno = errno;
+    }
+    self_libkernel_rc = kernel_dynlib_handle(-1, "libkernel.sprx",
+                                             &self_libkernel_handle);
+    if(self_libkernel_rc) {
+      self_libkernel_errno = errno;
+    }
+
+    klog_printf("pt_resolve: syscall NID unresolved (pid=%d libkernel_rc=%d handle=0x%x errno=%d libkernel_sys_rc=%d handle=0x%x errno=%d libkernel_web_rc=%d handle=0x%x errno=%d target_eboot_rc=%d handle=0x%x errno=%d self_libkernel_rc=%d handle=0x%x errno=%d)\n",
                 pid, libkernel_rc, libkernel_handle, libkernel_errno,
-                libkernel_sys_rc, libkernel_sys_handle, libkernel_sys_errno);
+                libkernel_sys_rc, libkernel_sys_handle, libkernel_sys_errno,
+                libkernel_web_rc, libkernel_web_handle, libkernel_web_errno,
+                target_eboot_rc, target_eboot_handle, target_eboot_errno,
+                self_libkernel_rc, self_libkernel_handle, self_libkernel_errno);
   }
 
   return 0;
