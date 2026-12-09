@@ -572,17 +572,9 @@ void handleIPC(struct clientArgs *client, std::string &inputStr,
     break;
   }
   case BREW_UTIL_DOWNLOAD_KSTUFF: {
-      notify(true, "Attempting to Download kstuff ...");
-      if (!download_file("https://github.com/EchoStretch/kstuff/releases/latest/download/kstuff.elf",
-          "/data/etaHEN/kstuff.elf")) {
-		  unlink("/data/etaHEN/kstuff.elf");
-          etaHEN_log("Failed to download kstuff");
-          reply(sender_app, true);
-          break;
-      }
-
-      notify(true, "Successfully downloaded latest kstuff");
-      reply(sender_app, false);
+      notify(true, "External kstuff download is disabled; etaHEN-NG loads its bundled kstuff-ng.");
+      etaHEN_log("Ignored deprecated external kstuff download request");
+      reply(sender_app, true);
       break;
   }
   case BREW_UTIL_RELOAD_CHEATS: {

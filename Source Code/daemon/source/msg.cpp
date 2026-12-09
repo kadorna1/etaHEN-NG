@@ -866,7 +866,6 @@ bool HookGame(UniquePtr<Hijacker>& hijacker, uint64_t alsr_b) {
 }
 
 int done_appid;
-extern "C" int sceKernelGetCurrentFanDuty(int *unk, int *duty);
 bool set_fan_threshold(int THRESHOLDTEMP) {
 
    if(THRESHOLDTEMP > 100){

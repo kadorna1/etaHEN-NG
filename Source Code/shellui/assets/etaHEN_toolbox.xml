@@ -41,6 +41,9 @@
            </list>
            <toggle_switch id="id_overlay_gpu" title="GPU Section" description="Toggle the GPU Section from the game overlay" value="0"/>
            <toggle_switch id="id_overlay_cpu" title="CPU Section" description="Toggle the CPU Section from the game overlay" value="0"/>
+           <toggle_switch id="id_overlay_cpu_temp" title="CPU Temperature" description="Show CPU temperature in the game overlay" value="1"/>
+           <toggle_switch id="id_overlay_gpu_temp" title="GPU Temperature" description="Show GPU temperature in the game overlay" value="1"/>
+           <toggle_switch id="id_overlay_fan_speed" title="Fan Speed" description="Show fan duty percentage in the game overlay (not RPM)" value="0"/>
            <toggle_switch id="id_all_cpu_usage" title="Show ALL CPU Core Usage" description="Toggle the advanced CPU usage from the game overlay" value="0"/>
            <toggle_switch id="id_overlay_ram" title="RAM Section" description="Toggle the RAM Section from the game overlay" value="0"/>
            <toggle_switch id="id_overlay_ip" title="IP Address Section" description="Toggle the IP Section from the game overlay" value="0"/>
@@ -59,9 +62,6 @@
            <toggle_switch id="id_pause_kstuff_on_open" title="Pause Kstuff on Game Launch" description="Legacy sysentvec pause only works on supported firmware through 10.60; unavailable on FW 11.00+" value="0"/>
              <text_field id="id_pause_kstuff_on_open_secs" title="Kstuff pause delay" second_title="Delay in seconds used for auto pausing kstuff after app launch" keyboard_type="number" min_length="1" max_length="3"/>
             <toggle_switch id="id_enable_kstuff_on_close" title="Unpause Kstuff on Game Close" description="This will unpause Kstuff when closing games or apps, Note: if not paused no action will be taken" value="0"/>
-            <button id="id_download_kstuff" title="Replace kstuff with the latest Kstuff via Github" description="Downloads and Installs the latest kstuff from EchoStretch's Github Repo to /data/etaHEN/kstuff.elf, will replace the one etaHEN auto loads on startup"/>
-            <button id="id_delete_kstuff" title="Delete Kstuff installed via Github" description="This will switch back to etaHENs built-in kstuff"/>
-            <toggle_switch id="id_kstuff_autoload" title="Auto load Kstuff on etaHEN startup"  value="0"/>
 
        </setting_list>
 
@@ -174,7 +174,7 @@
       </setting_list>
 
       <setting_list id="id_etahen_credits" title="etaHEN-NG Credits" second_title="Credits and Supporters">
-      <label id="id_etahen_creds_display" title="★ etaHEN-NG 2.5B-NG2" style="center"/>
+      <label id="id_etahen_creds_display" title="★ etaHEN-NG 2.5C" style="center"/>
       <label id="id_lead_devs" title="★ Lead Developer(s) ★" style="center"/>
       <label id="id_lead_devs_2" title="- LM (X @LightningMods_, GitHub @LightningMods, Discord @lm_dev)" style="center"/>
       <label id="id_ddkdkd" title="★ etaHEN Contributors ★" style="center"/>
@@ -200,7 +200,7 @@
         <label id="id_project_1" title="PS5 Payload Dev SDK - https://github.com/ps5-payload-dev/sdk" style="center"/>
         <label id="id_project_2" title="PS5 Payload Dev elfldr - https://github.com/ps5-payload-dev/elfldr" style="center"/>
         <label id="id_project_3" title="PS5 Dev Byepervisor - https://github.com/PS5Dev/Byepervisor" style="center"/>
-        <label id="id_project_4" title="Kstuff by sleirsgoevy - https://github.com/etaHEN/kstuff" style="center"/>
+        <label id="id_project_4" title="kstuff-ng by EchoStretch - https://github.com/EchoStretch/kstuff-ng" style="center"/>
         <label id="id_project_5" title="7-Zip LZMA - https://www.7-zip.org/sdk.html" style="center"/>
         <label id="id_project_6" title="Libhijacker by astrelsky - https://github.com/astrelsky/libhijacker" style="center"/>
         <label id="id_project_7" title="Tiny-json - https://github.com/rafagafe/tiny-json" style="center"/>

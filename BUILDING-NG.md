@@ -9,10 +9,13 @@ unpacker target and bundles upstream kstuff-ng v1.04 from:
 - Pinned commit: `81264f45cf0fe1cb920710e143f39dd968db46ea`
 - PS5 Payload SDK: v0.43 (SHA-256 verified)
 
-The release remains experimental until tested on physical PS5 hardware. The
-workflow applies `tools/patch_kstuff_ng.py` to the clean upstream checkout to
-add etaHEN's startup readiness protocol and firmware-specific security-flag
-copy path, then runs firmware consistency checks before compiling.
+The 2.5C release is published as stable after its tagged GitHub Actions build
+passes. Previous hardware validation covered startup, the Toolbox, both FPS
+styles, game launch, and Rest Mode. The new 2.5C temperature and fan-duty
+toggles still need a console check. The workflow applies
+`tools/patch_kstuff_ng.py` to the clean upstream checkout to add etaHEN's
+startup readiness protocol and firmware-specific security-flag copy path,
+then runs firmware consistency checks before compiling.
 
 ## Firmware detection and offset selection
 
@@ -130,9 +133,10 @@ checks that:
 
 The release pipeline also checksum-verifies the PS5 Payload SDK, the pinned
 PS5Debug and app-dumper payloads, then validates the final x86-64 ELF and its
-SHA-256 manifest. On a push to main with `[release]` in the commit message,
-it publishes the experimental `v2.5B-NG3` GitHub prerelease.
+SHA-256 manifest. Pushing a `v*` tag after merging to `main` runs the same
+build and publishes a stable GitHub release with the binary, checksums, build
+information, README, build notes, release notes, and third-party notices.
 
-CI success confirms compilation and packaging only. **No physical PS5
-hardware validation has been performed for the NG3 startup changes.** Test
-with a recovery path and do not preload another kstuff build.
+CI success confirms compilation and packaging only. It does not validate
+console behavior for changes in the tagged build. Do not preload another
+kstuff build.

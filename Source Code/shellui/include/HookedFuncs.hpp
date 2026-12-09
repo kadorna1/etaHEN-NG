@@ -84,6 +84,7 @@ enum RemoveWidget {
 enum CreateWidget {
     CREATE_GPU_OVERLAY,
     CREATE_CPU_OVERLAY,
+    CREATE_FAN_OVERLAY,
     CREATE_RAM_OVERLAY,
     CREATE_FPS_OVERLAY,
     CREATE_IP_OVERLAY,
@@ -227,6 +228,9 @@ typedef struct etaHENSettings_t
     bool auto_eject_disc = false;
     bool overlay_gpu = true;
     bool overlay_cpu = true;
+	bool overlay_gpu_temp = true;
+	bool overlay_cpu_temp = true;
+	bool overlay_fan_speed = false;
 	bool overlay_ram = true;
     bool overlay_fps = false;
     int overlay_fps_style = 0; // 0: off, 1: etaHEN, 2: OnionHEN
@@ -267,6 +271,9 @@ typedef struct etaHENSettings_t
 	float overlay_ip_x = 10.0f;
 	float overlay_ip_y = 110.0f;
 
+	float overlay_fan_x = 10.0f;
+	float overlay_fan_y = 82.0f;
+
     overlay_positions overlay_pos = OVERLAY_POS_TOP_LEFT; //0=top left, 1=top right, 2=bottom left, 3=bottom right, 4=top center
     cheats_repo_source selected_cheats_repo = CHEATS_REPO_ETAHEN;
 
@@ -276,39 +283,44 @@ inline void apply_overlay_layout(etaHENSettings &settings) {
     switch (settings.overlay_pos) {
     case OVERLAY_POS_TOP_RIGHT:
         settings.overlay_fps_x = 1720.0f; settings.overlay_fps_y = 10.0f;
-        settings.overlay_gpu_x = 1720.0f; settings.overlay_gpu_y = 35.0f;
-        settings.overlay_cpu_x = 1720.0f; settings.overlay_cpu_y = 60.0f;
-        settings.overlay_ram_x = 1720.0f; settings.overlay_ram_y = 85.0f;
-        settings.overlay_ip_x = 1670.0f; settings.overlay_ip_y = 110.0f;
+        settings.overlay_gpu_x = 1720.0f; settings.overlay_gpu_y = 34.0f;
+        settings.overlay_cpu_x = 1720.0f; settings.overlay_cpu_y = 58.0f;
+        settings.overlay_fan_x = 1720.0f; settings.overlay_fan_y = 82.0f;
+        settings.overlay_ram_x = 1720.0f; settings.overlay_ram_y = 106.0f;
+        settings.overlay_ip_x = 1670.0f; settings.overlay_ip_y = 130.0f;
         break;
     case OVERLAY_POS_BOTTOM_LEFT:
-        settings.overlay_ram_x = 10.0f; settings.overlay_ram_y = 970.0f;
-        settings.overlay_cpu_x = 10.0f; settings.overlay_cpu_y = 990.0f;
-        settings.overlay_gpu_x = 10.0f; settings.overlay_gpu_y = 1010.0f;
-        settings.overlay_fps_x = 10.0f; settings.overlay_fps_y = 1030.0f;
-        settings.overlay_ip_x = 10.0f; settings.overlay_ip_y = 1050.0f;
+        settings.overlay_ram_x = 10.0f; settings.overlay_ram_y = 936.0f;
+        settings.overlay_cpu_x = 10.0f; settings.overlay_cpu_y = 960.0f;
+        settings.overlay_gpu_x = 10.0f; settings.overlay_gpu_y = 984.0f;
+        settings.overlay_fan_x = 10.0f; settings.overlay_fan_y = 1008.0f;
+        settings.overlay_fps_x = 10.0f; settings.overlay_fps_y = 1032.0f;
+        settings.overlay_ip_x = 10.0f; settings.overlay_ip_y = 1056.0f;
         break;
     case OVERLAY_POS_BOTTOM_RIGHT:
-        settings.overlay_ram_x = 1720.0f; settings.overlay_ram_y = 970.0f;
-        settings.overlay_cpu_x = 1720.0f; settings.overlay_cpu_y = 990.0f;
-        settings.overlay_gpu_x = 1720.0f; settings.overlay_gpu_y = 1010.0f;
-        settings.overlay_fps_x = 1720.0f; settings.overlay_fps_y = 1030.0f;
-        settings.overlay_ip_x = 1670.0f; settings.overlay_ip_y = 1050.0f;
+        settings.overlay_ram_x = 1720.0f; settings.overlay_ram_y = 936.0f;
+        settings.overlay_cpu_x = 1720.0f; settings.overlay_cpu_y = 960.0f;
+        settings.overlay_gpu_x = 1720.0f; settings.overlay_gpu_y = 984.0f;
+        settings.overlay_fan_x = 1720.0f; settings.overlay_fan_y = 1008.0f;
+        settings.overlay_fps_x = 1720.0f; settings.overlay_fps_y = 1032.0f;
+        settings.overlay_ip_x = 1670.0f; settings.overlay_ip_y = 1056.0f;
         break;
     case OVERLAY_POS_TOP_CENTER:
         settings.overlay_fps_x = 905.0f; settings.overlay_fps_y = 10.0f;
-        settings.overlay_gpu_x = 880.0f; settings.overlay_gpu_y = 35.0f;
-        settings.overlay_cpu_x = 880.0f; settings.overlay_cpu_y = 60.0f;
-        settings.overlay_ram_x = 890.0f; settings.overlay_ram_y = 85.0f;
-        settings.overlay_ip_x = 845.0f; settings.overlay_ip_y = 110.0f;
+        settings.overlay_gpu_x = 880.0f; settings.overlay_gpu_y = 34.0f;
+        settings.overlay_cpu_x = 880.0f; settings.overlay_cpu_y = 58.0f;
+        settings.overlay_fan_x = 880.0f; settings.overlay_fan_y = 82.0f;
+        settings.overlay_ram_x = 890.0f; settings.overlay_ram_y = 106.0f;
+        settings.overlay_ip_x = 845.0f; settings.overlay_ip_y = 130.0f;
         break;
     case OVERLAY_POS_TOP_LEFT:
     default:
         settings.overlay_fps_x = 10.0f; settings.overlay_fps_y = 10.0f;
-        settings.overlay_gpu_x = 10.0f; settings.overlay_gpu_y = 35.0f;
-        settings.overlay_cpu_x = 10.0f; settings.overlay_cpu_y = 60.0f;
-        settings.overlay_ram_x = 10.0f; settings.overlay_ram_y = 85.0f;
-        settings.overlay_ip_x = 10.0f; settings.overlay_ip_y = 110.0f;
+        settings.overlay_gpu_x = 10.0f; settings.overlay_gpu_y = 34.0f;
+        settings.overlay_cpu_x = 10.0f; settings.overlay_cpu_y = 58.0f;
+        settings.overlay_fan_x = 10.0f; settings.overlay_fan_y = 82.0f;
+        settings.overlay_ram_x = 10.0f; settings.overlay_ram_y = 106.0f;
+        settings.overlay_ip_x = 10.0f; settings.overlay_ip_y = 130.0f;
         break;
     }
 }

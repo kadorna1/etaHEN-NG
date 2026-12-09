@@ -151,7 +151,6 @@ MonoClass* MemoryStream_IO = nullptr;
 */
 std::atomic_bool install_thread_in_progress(false);
 std::atomic_bool cheat_action_in_progress(false);
-std::atomic_bool download_kstuff_thread_in_progress(false);
 
 static std::string current_menu_tid;
 int usbpath();
@@ -208,10 +207,11 @@ void RemoveGameWidget(RemoveWidget widget) {
     case REMOVE_ALL_OVERLAYS:
         removeWidgets({ "id_gpu_temp_value", "id_gpu_usage_value", "id_gpu_label",
                         "id_cpu_label", "id_cpu_temp_value", "id_cpu_usage_value",
+                        "id_fan_label", "id_fan_value",
                         "id_ram_label", "id_ram_value",
                         "id_fps_label", "id_fps_value", 
                         "id_ip_label", "id_ip_value", "id_onion_overlay_bg",
-                        "id_fps_sep", "id_cpu_sep", "id_gpu_sep",
+                        "id_fps_sep", "id_cpu_sep", "id_gpu_sep", "id_fan_sep",
                         "id_ram_sep", "id_ip_sep" });
 		break;
     case REMOVE_KSTUFF_DISABLED:
@@ -228,18 +228,25 @@ void CreateGameWidget(CreateWidget widget) {
 
     switch (widget) {
     case CREATE_GPU_OVERLAY:
-        configs = {
-            {"id_gpu_label", global_conf.overlay_gpu_x, global_conf.overlay_gpu_y, "GPU", 1, 0.0f, 1.0f, 0.0f, 1.0f},        // Green + Bold
-            {"id_gpu_temp_value", global_conf.overlay_gpu_x + 70.0f, global_conf.overlay_gpu_y, "--C", 0, 1.0f, 0.6f, 0.0f, 1.0f},   // Orange
-            {"id_gpu_usage_value", global_conf.overlay_gpu_x + 115.0f, global_conf.overlay_gpu_y, "--%", 0, 1.0f, 0.6f, 0.0f, 1.0f}  // Orange
-        };
+        configs.push_back({"id_gpu_label", global_conf.overlay_gpu_x, global_conf.overlay_gpu_y, "GPU", 1, 0.0f, 1.0f, 0.0f, 1.0f});
+        if (global_conf.overlay_gpu_temp)
+            configs.push_back({"id_gpu_temp_value", global_conf.overlay_gpu_x + 70.0f, global_conf.overlay_gpu_y, "--C", 0, 1.0f, 0.6f, 0.0f, 1.0f});
+        if (global_conf.overlay_gpu)
+            configs.push_back({"id_gpu_usage_value", global_conf.overlay_gpu_x + (global_conf.overlay_gpu_temp ? 115.0f : 70.0f), global_conf.overlay_gpu_y, "--%", 0, 1.0f, 0.6f, 0.0f, 1.0f});
         break;
 
     case CREATE_CPU_OVERLAY:
+        configs.push_back({"id_cpu_label", global_conf.overlay_cpu_x, global_conf.overlay_cpu_y, "CPU", 1, 0.0f, 1.0f, 1.0f, 1.0f});
+        if (global_conf.overlay_cpu_temp)
+            configs.push_back({"id_cpu_temp_value", global_conf.overlay_cpu_x + 70.0f, global_conf.overlay_cpu_y, "--C", 0, 1.0f, 0.6f, 0.0f, 1.0f});
+        if (global_conf.overlay_cpu || global_conf.all_cpu_usage)
+            configs.push_back({"id_cpu_usage_value", global_conf.overlay_cpu_x + (global_conf.overlay_cpu_temp ? 115.0f : 70.0f), global_conf.overlay_cpu_y, "--%", 0, 1.0f, 0.6f, 0.0f, 1.0f});
+        break;
+
+    case CREATE_FAN_OVERLAY:
         configs = {
-            {"id_cpu_label", global_conf.overlay_cpu_x, global_conf.overlay_cpu_y, "CPU", 1, 0.0f, 1.0f, 1.0f, 1.0f},        // Cyan + Bold
-            {"id_cpu_temp_value", global_conf.overlay_cpu_x + 70.0f, global_conf.overlay_cpu_y, "--C", 0, 1.0f, 0.6f, 0.0f, 1.0f},   // Orange
-            {"id_cpu_usage_value", global_conf.overlay_cpu_x + 115.0f, global_conf.overlay_cpu_y, "--%", 0, 1.0f, 0.6f, 0.0f, 1.0f}  // Orange
+            {"id_fan_label", global_conf.overlay_fan_x, global_conf.overlay_fan_y, "FAN", 1, 0.5f, 1.0f, 0.5f, 1.0f},
+            {"id_fan_value", global_conf.overlay_fan_x + 70.0f, global_conf.overlay_fan_y, "--%", 0, 1.0f, 1.0f, 1.0f, 1.0f}
         };
         break;
 
@@ -267,30 +274,19 @@ void CreateGameWidget(CreateWidget widget) {
 	     };
 	     break;
     case CREATE_ALL_OVERLAYS:
-        configs = {
-            // GPU Overlay
-            {"id_gpu_label", global_conf.overlay_gpu_x, global_conf.overlay_gpu_y, "GPU", 1, 0.0f, 1.0f, 0.0f, 1.0f},        // Green + Bold
-            {"id_gpu_temp_value", global_conf.overlay_gpu_x + 70.0f, global_conf.overlay_gpu_y, "--C", 0, 1.0f, 0.6f, 0.0f, 1.0f},   // Orange
-            {"id_gpu_usage_value", global_conf.overlay_gpu_x + 115.0f, global_conf.overlay_gpu_y, "--%", 0, 1.0f, 0.6f, 0.0f, 1.0f},  // Orange
-            // CPU Overlay
-            {"id_cpu_label", global_conf.overlay_cpu_x, global_conf.overlay_cpu_y, "CPU", 1, 0.0f, 1.0f, 1.0f, 1.0f},        // Cyan + Bold
-            {"id_cpu_temp_value", global_conf.overlay_cpu_x + 70.0f, global_conf.overlay_cpu_y, "--C", 0, 1.0f, 0.6f, 0.0f, 1.0f},   // Orange
-            {"id_cpu_usage_value", global_conf.overlay_cpu_x + 115.0f, global_conf.overlay_cpu_y, "--%", 0, 1.0f, 0.6f, 0.0f, 1.0f},  // Orange
-            // RAM Overlay
-            {"id_ram_label", global_conf.overlay_ram_x, global_conf.overlay_ram_y, "RAM", 1, 0.0f, 1.0f, 1.0f, 1.0f},        // Cyan + Bold
-            {"id_ram_value", global_conf.overlay_ram_x + 70.0f, global_conf.overlay_ram_y, "----- MB", 0, 1.0f, 0.6f, 0.0f, 1.0f},    // Orange
-            // FPS Overlay
-            {"id_fps_label", global_conf.overlay_fps_x, global_conf.overlay_fps_y,
-             global_conf.overlay_fps_style == 2 ? "FPS" : "FPS:", 1,
-             global_conf.overlay_fps_style == 2 ? 1.0f : 1.0f,
-             global_conf.overlay_fps_style == 2 ? 0.90f : 0.0f,
-             global_conf.overlay_fps_style == 2 ? 0.0f : 1.0f, 1.0f},
-            {"id_fps_value", global_conf.overlay_fps_x + 70.0f, global_conf.overlay_fps_y, "---", 0, 1.0f, 1.0f, 1.0f, 1.0f},
-
-            { "id_ip_label", global_conf.overlay_ip_x, global_conf.overlay_ip_y, "IP:", 1, 0.0f, 1.0f, 0.0f, 1.0f },       // Green + Bold
-            { "id_ip_value", global_conf.overlay_ip_x + 70.0f, global_conf.overlay_ip_y, "---.---.---.---", 0, 1.0f, 1.0f, 1.0f, 1.0f }     // White
-		};
-        break;
+        if (global_conf.overlay_gpu || global_conf.overlay_gpu_temp)
+            CreateGameWidget(CREATE_GPU_OVERLAY);
+        if (global_conf.overlay_cpu || global_conf.overlay_cpu_temp || global_conf.all_cpu_usage)
+            CreateGameWidget(CREATE_CPU_OVERLAY);
+        if (global_conf.overlay_fan_speed)
+            CreateGameWidget(CREATE_FAN_OVERLAY);
+        if (global_conf.overlay_ram)
+            CreateGameWidget(CREATE_RAM_OVERLAY);
+        if (global_conf.overlay_fps)
+            CreateGameWidget(CREATE_FPS_OVERLAY);
+        if (global_conf.overlay_ip)
+            CreateGameWidget(CREATE_IP_OVERLAY);
+        return;
       case CREATE_KSTUFF_DISABLED:
           configs = {
              {"id_kstuff_disabled_label", 850.0f, 20.0f, "KStuff is Disabled via Shortcut", 1, 1.0f, 0.0f, 0.0f, 1.0f} // Red + Bold
@@ -340,13 +336,22 @@ void create_onion_overlay() {
         screen_h = 1080.0f;
 
     const bool show_fps = global_conf.overlay_fps;
-    const bool show_cpu = global_conf.overlay_cpu || global_conf.all_cpu_usage;
-    const bool show_gpu = global_conf.overlay_gpu;
+    const bool show_cpu_usage = global_conf.overlay_cpu || global_conf.all_cpu_usage;
+    const bool show_cpu_temp = global_conf.overlay_cpu_temp;
+    const bool show_cpu = show_cpu_usage || show_cpu_temp;
+    const bool show_gpu_usage = global_conf.overlay_gpu;
+    const bool show_gpu_temp = global_conf.overlay_gpu_temp;
+    const bool show_gpu = show_gpu_usage || show_gpu_temp;
+    const bool show_fan = global_conf.overlay_fan_speed;
     const bool show_ram = global_conf.overlay_ram;
     const bool show_ip = global_conf.overlay_ip;
     const float fps_w = 125.0f;
-    const float cpu_w = global_conf.all_cpu_usage ? 420.0f : 190.0f;
-    const float gpu_w = 190.0f;
+    const float cpu_w = global_conf.all_cpu_usage ? 420.0f :
+                        64.0f + (show_cpu_temp ? 56.0f : 0.0f) +
+                        (show_cpu_usage ? 56.0f : 0.0f);
+    const float gpu_w = 64.0f + (show_gpu_temp ? 56.0f : 0.0f) +
+                        (show_gpu_usage ? 56.0f : 0.0f);
+    const float fan_w = 112.0f;
     const float ram_w = 150.0f;
     const float ip_w = 210.0f;
 
@@ -362,6 +367,7 @@ void create_onion_overlay() {
     include_group(show_fps, fps_w);
     include_group(show_cpu, cpu_w);
     include_group(show_gpu, gpu_w);
+    include_group(show_fan, fan_w);
     include_group(show_ram, ram_w);
     include_group(show_ip, ip_w);
     if (visible_groups == 0)
@@ -413,6 +419,7 @@ void create_onion_overlay() {
     const float fps_r = 1.0f, fps_g = 230.0f / 255.0f, fps_b = 0.0f;
     const float cpu_r = 102.0f / 255.0f, cpu_g = 1.0f, cpu_b = 102.0f / 255.0f;
     const float gpu_r = 179.0f / 255.0f, gpu_g = 102.0f / 255.0f, gpu_b = 1.0f;
+    const float fan_r = 0.5f, fan_g = 1.0f, fan_b = 0.5f;
     const float ram_r = 1.0f, ram_g = 179.0f / 255.0f, ram_b = 77.0f / 255.0f;
     const float ip_r = 128.0f / 255.0f, ip_g = 179.0f / 255.0f, ip_b = 1.0f;
     bool has_group = false;
@@ -438,21 +445,39 @@ void create_onion_overlay() {
         const float group_x = begin_group("id_cpu_sep");
         add_onion_overlay_label(root, font, "id_cpu_label", group_x, y, "CPU",
                                 cpu_r, cpu_g, cpu_b);
-        add_onion_overlay_label(root, font, "id_cpu_temp_value", group_x + 46.0f,
-                                y, "--C", white, white, white);
-        add_onion_overlay_label(root, font, "id_cpu_usage_value", group_x + 102.0f,
-                                y, "--%", white, white, white);
+        float value_x = group_x + 46.0f;
+        if (show_cpu_temp) {
+            add_onion_overlay_label(root, font, "id_cpu_temp_value", value_x,
+                                    y, "--C", white, white, white);
+            value_x += 56.0f;
+        }
+        if (show_cpu_usage)
+            add_onion_overlay_label(root, font, "id_cpu_usage_value", value_x,
+                                    y, "--%", white, white, white);
         x = group_x + cpu_w;
     }
     if (show_gpu) {
         const float group_x = begin_group("id_gpu_sep");
         add_onion_overlay_label(root, font, "id_gpu_label", group_x, y, "GPU",
                                 gpu_r, gpu_g, gpu_b);
-        add_onion_overlay_label(root, font, "id_gpu_temp_value", group_x + 46.0f,
-                                y, "--C", white, white, white);
-        add_onion_overlay_label(root, font, "id_gpu_usage_value", group_x + 102.0f,
-                                y, "--%", white, white, white);
+        float value_x = group_x + 46.0f;
+        if (show_gpu_temp) {
+            add_onion_overlay_label(root, font, "id_gpu_temp_value", value_x,
+                                    y, "--C", white, white, white);
+            value_x += 56.0f;
+        }
+        if (show_gpu_usage)
+            add_onion_overlay_label(root, font, "id_gpu_usage_value", value_x,
+                                    y, "--%", white, white, white);
         x = group_x + gpu_w;
+    }
+    if (show_fan) {
+        const float group_x = begin_group("id_fan_sep");
+        add_onion_overlay_label(root, font, "id_fan_label", group_x, y, "FAN",
+                                fan_r, fan_g, fan_b);
+        add_onion_overlay_label(root, font, "id_fan_value", group_x + 46.0f, y,
+                                "--%", white, white, white);
+        x = group_x + fan_w;
     }
     if (show_ram) {
         const float group_x = begin_group("id_ram_sep");
@@ -480,11 +505,13 @@ void CreateOverlayWidgets() {
         create_onion_overlay();
         return;
     }
-    if (global_conf.overlay_cpu || global_conf.all_cpu_usage)
+    if (global_conf.overlay_cpu || global_conf.overlay_cpu_temp || global_conf.all_cpu_usage)
         CreateGameWidget(CREATE_CPU_OVERLAY);
+    if (global_conf.overlay_fan_speed)
+        CreateGameWidget(CREATE_FAN_OVERLAY);
     if (global_conf.overlay_ram)
         CreateGameWidget(CREATE_RAM_OVERLAY);
-    if (global_conf.overlay_gpu)
+    if (global_conf.overlay_gpu || global_conf.overlay_gpu_temp)
         CreateGameWidget(CREATE_GPU_OVERLAY);
     if (global_conf.overlay_fps)
         CreateGameWidget(CREATE_FPS_OVERLAY);
@@ -1377,20 +1404,6 @@ void* reload_cheats_thr(void*){
     return nullptr;
 }
 
-void* kstuff_download_thread(void* args) {
-    if (download_kstuff_thread_in_progress) {
-        notify("Download action already in progress, please wait for it to complete...");
-        pthread_exit(nullptr);
-        return nullptr;
-    }
-    download_kstuff_thread_in_progress = true;
-    IPC_Client& util_ipc = IPC_Client::getInstance(true);
-    shellui_log("Ret: 0x%X", util_ipc.DownloadKstuff());
-    download_kstuff_thread_in_progress = false;
-    pthread_exit(nullptr);
-    return nullptr;
-}
-
 int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
 {
     bool& FTP = global_conf.FTP;
@@ -1417,9 +1430,7 @@ int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
         "id_download_store",
         "id_dl_cheats",
         "id_reload_cheats",
-        "id_save_rp_info",
-        "id_download_kstuff",
-        "id_delete_kstuff"
+        "id_save_rp_info"
     };
 
 
@@ -1463,12 +1474,7 @@ int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
 #if SHELL_DEBUG==1
     shellui_log("[LM HOOK] OnPress_Hook: Id: %s, Value: %s", id.c_str(), value.c_str());
 #endif
-    if (id == "id_download_kstuff") {
-        pthread_t thr;
-        pthread_create(&thr, nullptr, kstuff_download_thread, nullptr);
-        pthread_detach(thr);
-    }
-    else if (id == "id_overlay_gpu") {
+    if (id == "id_overlay_gpu") {
 		if (atoi(value.c_str()) == global_conf.overlay_gpu) {
 			return oOnPress(Instance, element, e);
 		}
@@ -1485,6 +1491,27 @@ int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
 				return oOnPress(Instance, element, e);
         }
         global_conf.overlay_cpu = enabled;
+        RebuildOverlayWidgets();
+    }
+    else if (id == "id_overlay_cpu_temp") {
+        const bool enabled = atoi(value.c_str()) != 0;
+        if (enabled == global_conf.overlay_cpu_temp)
+            return oOnPress(Instance, element, e);
+        global_conf.overlay_cpu_temp = enabled;
+        RebuildOverlayWidgets();
+    }
+    else if (id == "id_overlay_gpu_temp") {
+        const bool enabled = atoi(value.c_str()) != 0;
+        if (enabled == global_conf.overlay_gpu_temp)
+            return oOnPress(Instance, element, e);
+        global_conf.overlay_gpu_temp = enabled;
+        RebuildOverlayWidgets();
+    }
+    else if (id == "id_overlay_fan_speed") {
+        const bool enabled = atoi(value.c_str()) != 0;
+        if (enabled == global_conf.overlay_fan_speed)
+            return oOnPress(Instance, element, e);
+        global_conf.overlay_fan_speed = enabled;
         RebuildOverlayWidgets();
     }
     else if (id == "id_overlay_ram") {
@@ -1578,23 +1605,6 @@ int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
     }
     else if (id == "id_pause_kstuff_on_open_secs") {
         global_conf.pause_kstuff_on_open_secs = atol(value.c_str());
-    }
-    else if (id == "id_kstuff_autoload") {
-       // if(atoi(value.c_str()) == if_exists("/user/data/etaHEN/no_kstuff")) {
-		//	return oOnPress(Instance, element, e);
-		//}
-        if(atol(value.c_str())){
-			unlink("/user/data/etaHEN/no_kstuff");
-            notify("Kstuff will be loaded on next boot");
-        }
-        else{
-            touch_file("/user/data/etaHEN/no_kstuff");
-            notify("Kstuff will NOT be loaded on next boot");
-		}
-    }
-    else if (id == "id_delete_kstuff") {
-       unlink("/user/data/etaHEN/kstuff.elf");
-	   notify("The external kstuff download has been deleted");
     }
     else if (id == "id_change_custom_pkg_path") {
 		custom_pkg_path.path = value;
@@ -2597,6 +2607,15 @@ int OnPreCreate_Hook(MonoObject* Instance, MonoObject* element) {
     else if (id == "id_overlay_gpu") {
 		s_MonoText = mono_string_new(Root_Domain, global_conf.overlay_gpu ? "1" : "0");
     }
+    else if (id == "id_overlay_cpu_temp") {
+        s_MonoText = mono_string_new(Root_Domain, global_conf.overlay_cpu_temp ? "1" : "0");
+    }
+    else if (id == "id_overlay_gpu_temp") {
+        s_MonoText = mono_string_new(Root_Domain, global_conf.overlay_gpu_temp ? "1" : "0");
+    }
+    else if (id == "id_overlay_fan_speed") {
+        s_MonoText = mono_string_new(Root_Domain, global_conf.overlay_fan_speed ? "1" : "0");
+    }
     else if (id == "id_overlay_fps_style") {
 		s_MonoText = mono_string_new(Root_Domain, std::to_string(global_conf.overlay_fps_style).c_str());
     }
@@ -2614,9 +2633,6 @@ int OnPreCreate_Hook(MonoObject* Instance, MonoObject* element) {
 	}
     else if (id == "id_overlay_ram") {
 		s_MonoText = mono_string_new(Root_Domain, global_conf.overlay_ram ? "1" : "0");
-    }
-    else if (id == "id_kstuff_autoload") {
-		s_MonoText = mono_string_new(Root_Domain, !if_exists("/user/data/etaHEN/no_kstuff") ? "1" : "0");
     }
     else if (id == "id_enable_kstuff_on_close") {
         s_MonoText = mono_string_new(Root_Domain, global_conf.enable_kstuff_on_close ? "1" : "0");

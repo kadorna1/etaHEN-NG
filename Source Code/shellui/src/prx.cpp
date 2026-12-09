@@ -31,6 +31,9 @@ along with this program; see the file COPYING. If not, see
 #include <unistd.h>
 #include <util.hpp>
 
+static int (*sceKernelGetCurrentFanDuty)(uint16_t *out_duty,
+                                         uint64_t *out_chassis_info) = nullptr;
+
 std::string dec_xml_str;
 std::string dec_list_xml_str;
 std::string UI3_dec;
@@ -327,15 +330,17 @@ void OnRender_Hook(MonoObject* instance)
     static MonoObject* cpu_temp_value = nullptr;
     static MonoObject* cpu_usage_value = nullptr;
 
+    static MonoObject* fan_value = nullptr;
     static MonoObject* ram_value = nullptr;
     static MonoObject* fps_value = nullptr;
 
 
-    char GPU_TEMP[32];
-    char GPU_USAGE[32];
-    char CPU_TEMP[32];
-    char CPU_USAGE[120];
-    char RAM_STR[32];
+    char GPU_TEMP[32] = "--C";
+    char GPU_USAGE[32] = "--%";
+    char CPU_TEMP[32] = "--C";
+    char CPU_USAGE[120] = "--%";
+    char FAN_SPEED[32] = "--%";
+    char RAM_STR[32] = "--- MB";
 
     static int wait = 0;
     int SOC_temp = 0;
@@ -410,12 +415,26 @@ void OnRender_Hook(MonoObject* instance)
         // Get GPU usage (estimate based on VRAM usage)
         if (global_conf.overlay_gpu) 
         {
-            // Get temperatures
-            sceKernelGetSocSensorTemperature(0, &SOC_temp);
-            snprintf(GPU_TEMP, sizeof(GPU_TEMP), "%dC", SOC_temp);
             Get_Page_Table_Stats(1, 2, &VRAM.Used, &VRAM.Free, &VRAM.Total);
-            VRAM.Percentage = (((float)VRAM.Used / (float)VRAM.Total) * 100.0f);
-            snprintf(GPU_USAGE, sizeof(GPU_USAGE), "%.0f%%", VRAM.Percentage);
+            if (VRAM.Total > 0) {
+                VRAM.Percentage = (((float)VRAM.Used / (float)VRAM.Total) * 100.0f);
+                snprintf(GPU_USAGE, sizeof(GPU_USAGE), "%.0f%%", VRAM.Percentage);
+            }
+        }
+        if (global_conf.overlay_gpu_temp &&
+            sceKernelGetSocSensorTemperature(0, &SOC_temp) == 0)
+            snprintf(GPU_TEMP, sizeof(GPU_TEMP), "%dC", SOC_temp);
+        if (global_conf.overlay_fan_speed) {
+            uint16_t fan_duty_q10 = 0;
+            uint64_t chassis_info = 0;
+            if (sceKernelGetCurrentFanDuty &&
+                sceKernelGetCurrentFanDuty(&fan_duty_q10, &chassis_info) == 0) {
+                unsigned int fan_percent =
+                    (static_cast<unsigned int>(fan_duty_q10) * 100u + 512u) / 1024u;
+                if (fan_percent > 100u)
+                    fan_percent = 100u;
+                snprintf(FAN_SPEED, sizeof(FAN_SPEED), "%u%%", fan_percent);
+            }
         }
         if(global_conf.overlay_ip)
         {
@@ -425,24 +444,34 @@ void OnRender_Hook(MonoObject* instance)
             Set_Property(mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label"), ip_value, "Text", mono_string_new(Root_Domain, ip_address));
 		}
 
-        if (global_conf.overlay_gpu) {
-            // Update GPU values
+        if (global_conf.overlay_gpu_temp) {
             gpu_temp_value = Invoke<MonoObject*>(pui_img, mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Widget"), Get_Property<MonoObject*>(pui_img, "Sce.PlayStation.PUI.UI2", "Scene", Game, "RootWidget"), "FindWidgetByName", mono_string_new(Root_Domain, "id_gpu_temp_value"));
-            Set_Property(mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label"), gpu_temp_value, "Text", mono_string_new(Root_Domain, GPU_TEMP));
-
-            gpu_usage_value = Invoke<MonoObject*>(pui_img, mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Widget"), Get_Property<MonoObject*>(pui_img, "Sce.PlayStation.PUI.UI2", "Scene", Game, "RootWidget"), "FindWidgetByName", mono_string_new(Root_Domain, "id_gpu_usage_value"));
-            Set_Property(mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label"), gpu_usage_value, "Text", mono_string_new(Root_Domain, GPU_USAGE));
+            if (gpu_temp_value)
+                Set_Property(mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label"), gpu_temp_value, "Text", mono_string_new(Root_Domain, GPU_TEMP));
         }
-        if (global_conf.overlay_cpu || global_conf.all_cpu_usage) {
-            sceKernelGetCpuTemperature(&CPU_temp);
-            // Format temperature strings
-            snprintf(CPU_TEMP, sizeof(CPU_TEMP), "%dC", CPU_temp);
-            // Update CPU values
-            cpu_temp_value = Invoke<MonoObject*>(pui_img, mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Widget"), Get_Property<MonoObject*>(pui_img, "Sce.PlayStation.PUI.UI2", "Scene", Game, "RootWidget"), "FindWidgetByName", mono_string_new(Root_Domain, "id_cpu_temp_value"));
-            Set_Property(mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label"), cpu_temp_value, "Text", mono_string_new(Root_Domain, CPU_TEMP));
 
+        if (global_conf.overlay_gpu) {
+            gpu_usage_value = Invoke<MonoObject*>(pui_img, mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Widget"), Get_Property<MonoObject*>(pui_img, "Sce.PlayStation.PUI.UI2", "Scene", Game, "RootWidget"), "FindWidgetByName", mono_string_new(Root_Domain, "id_gpu_usage_value"));
+            if (gpu_usage_value)
+                Set_Property(mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label"), gpu_usage_value, "Text", mono_string_new(Root_Domain, GPU_USAGE));
+        }
+        if (global_conf.overlay_cpu_temp) {
+            if (sceKernelGetCpuTemperature(&CPU_temp) == 0)
+                snprintf(CPU_TEMP, sizeof(CPU_TEMP), "%dC", CPU_temp);
+            cpu_temp_value = Invoke<MonoObject*>(pui_img, mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Widget"), Get_Property<MonoObject*>(pui_img, "Sce.PlayStation.PUI.UI2", "Scene", Game, "RootWidget"), "FindWidgetByName", mono_string_new(Root_Domain, "id_cpu_temp_value"));
+            if (cpu_temp_value)
+                Set_Property(mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label"), cpu_temp_value, "Text", mono_string_new(Root_Domain, CPU_TEMP));
+        }
+
+        if (global_conf.overlay_cpu || global_conf.all_cpu_usage) {
             cpu_usage_value = Invoke<MonoObject*>(pui_img, mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Widget"), Get_Property<MonoObject*>(pui_img, "Sce.PlayStation.PUI.UI2", "Scene", Game, "RootWidget"), "FindWidgetByName", mono_string_new(Root_Domain, "id_cpu_usage_value"));
-            Set_Property(mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label"), cpu_usage_value, "Text", mono_string_new(Root_Domain, CPU_USAGE));
+            if (cpu_usage_value)
+                Set_Property(mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label"), cpu_usage_value, "Text", mono_string_new(Root_Domain, CPU_USAGE));
+        }
+        if (global_conf.overlay_fan_speed) {
+            fan_value = Invoke<MonoObject*>(pui_img, mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Widget"), Get_Property<MonoObject*>(pui_img, "Sce.PlayStation.PUI.UI2", "Scene", Game, "RootWidget"), "FindWidgetByName", mono_string_new(Root_Domain, "id_fan_value"));
+            if (fan_value)
+                Set_Property(mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label"), fan_value, "Text", mono_string_new(Root_Domain, FAN_SPEED));
         }
         if(global_conf.overlay_ram) 
         {
@@ -697,6 +726,7 @@ int main(int argc, char const *argv[]) {
   //KERNEL_DLSYM(native_handle, DecryptRnpsBundle);
   
   // KERNEL_DLSYM(libSceKernelHandle, sceKernelGetSocSensorTemperature);
+  KERNEL_DLSYM(libSceKernelHandle, sceKernelGetCurrentFanDuty);
   //
   //  JIT
   //

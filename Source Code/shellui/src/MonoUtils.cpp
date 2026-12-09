@@ -579,6 +579,9 @@ bool LoadSettings()
 	  const char* overlay_ram = ini_parser_get(&parser, "Settings.overlay_ram", "1");
 	  const char* overlay_cpu = ini_parser_get(&parser, "Settings.overlay_cpu", "1");
 	  const char* overlay_gpu = ini_parser_get(&parser, "Settings.overlay_gpu", "1");
+	  const char* overlay_cpu_temp = ini_parser_get(&parser, "Settings.overlay_cpu_temp", overlay_cpu ? overlay_cpu : "1");
+	  const char* overlay_gpu_temp = ini_parser_get(&parser, "Settings.overlay_gpu_temp", overlay_gpu ? overlay_gpu : "1");
+	  const char* overlay_fan_speed = ini_parser_get(&parser, "Settings.overlay_fan_speed", "0");
 	  const char* overlay_fps = ini_parser_get(&parser, "Settings.overlay_fps", "0");
 	  const char* overlay_fps_style = ini_parser_get(&parser, "Settings.overlay_fps_style", "");
 	  const char* overlay_ip = ini_parser_get(&parser, "Settings.overlay_ip", "0");
@@ -626,6 +629,9 @@ bool LoadSettings()
 	global_conf.overlay_ram = overlay_ram ? atoi(overlay_ram) : 1;
 	global_conf.overlay_cpu = overlay_cpu ? atoi(overlay_cpu) : 1;
 	global_conf.overlay_gpu = overlay_gpu ? atoi(overlay_gpu) : 1;
+	global_conf.overlay_cpu_temp = overlay_cpu_temp ? atoi(overlay_cpu_temp) : global_conf.overlay_cpu;
+	global_conf.overlay_gpu_temp = overlay_gpu_temp ? atoi(overlay_gpu_temp) : global_conf.overlay_gpu;
+	global_conf.overlay_fan_speed = overlay_fan_speed ? atoi(overlay_fan_speed) : 0;
 	global_conf.overlay_fps_style = overlay_fps_style && overlay_fps_style[0]
 	  ? atoi(overlay_fps_style) : (overlay_fps && atoi(overlay_fps) ? 1 : 0);
 	if (global_conf.overlay_fps_style < 0 || global_conf.overlay_fps_style > 2)
@@ -707,6 +713,9 @@ bool SaveSettings()
   buff += "overlay_ram=" + std::to_string(global_conf.overlay_ram) + "\n";
   buff += "overlay_cpu=" + std::to_string(global_conf.overlay_cpu) + "\n";
   buff += "overlay_gpu=" + std::to_string(global_conf.overlay_gpu) + "\n";
+  buff += "overlay_cpu_temp=" + std::to_string(global_conf.overlay_cpu_temp) + "\n";
+  buff += "overlay_gpu_temp=" + std::to_string(global_conf.overlay_gpu_temp) + "\n";
+  buff += "overlay_fan_speed=" + std::to_string(global_conf.overlay_fan_speed) + "\n";
   buff += "overlay_fps=" + std::to_string(global_conf.overlay_fps) + "\n";
   buff += "overlay_fps_style=" + std::to_string(global_conf.overlay_fps_style) + "\n";
   buff += "overlay_ip=" + std::to_string(global_conf.overlay_ip) + "\n";
