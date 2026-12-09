@@ -210,7 +210,9 @@ void RemoveGameWidget(RemoveWidget widget) {
                         "id_cpu_label", "id_cpu_temp_value", "id_cpu_usage_value",
                         "id_ram_label", "id_ram_value",
                         "id_fps_label", "id_fps_value", 
-                        "id_ip_label", "id_ip_value" });
+                        "id_ip_label", "id_ip_value", "id_onion_overlay_bg",
+                        "id_fps_sep", "id_cpu_sep", "id_gpu_sep",
+                        "id_ram_sep", "id_ip_sep" });
 		break;
     case REMOVE_KSTUFF_DISABLED:
 		removeWidgets({ "id_kstuff_disabled_label" });
@@ -304,6 +306,195 @@ void CreateGameWidget(CreateWidget widget) {
             config.bold, 0, config.r, config.g, config.b, config.a);
         Widget_Append_Child(rootWidget, label);
     }
+}
+
+namespace {
+
+constexpr float kOnionBarHeight = 24.0f;
+constexpr float kOnionBarGap = 28.0f;
+constexpr float kOnionEdgeInset = 24.0f;
+
+void add_onion_overlay_label(MonoObject *root, MonoObject *font,
+                             const char *name, float x, float y,
+                             const char *text, float r, float g, float b) {
+    MonoObject *label = CreateLabel(name, x, y, text, font, 1, 0, r, g, b, 1.0f);
+    if (label)
+        Widget_Append_Child(root, label);
+}
+
+void create_onion_overlay() {
+    MonoObject *root = Get_Property<MonoObject *>(
+        pui_img, "Sce.PlayStation.PUI.UI2", "Scene", Game, "RootWidget");
+    MonoClass *widgetClass =
+        mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Widget");
+    if (!root || !widgetClass) {
+        shellui_log("[Overlay] OnionHEN bar could not resolve the game root");
+        return;
+    }
+
+    float screen_w = Get_Property<float>(widgetClass, root, "Width");
+    float screen_h = Get_Property<float>(widgetClass, root, "Height");
+    if (screen_w <= 1.0f)
+        screen_w = 1920.0f;
+    if (screen_h <= 1.0f)
+        screen_h = 1080.0f;
+
+    const bool show_fps = global_conf.overlay_fps;
+    const bool show_cpu = global_conf.overlay_cpu || global_conf.all_cpu_usage;
+    const bool show_gpu = global_conf.overlay_gpu;
+    const bool show_ram = global_conf.overlay_ram;
+    const bool show_ip = global_conf.overlay_ip;
+    const float fps_w = 125.0f;
+    const float cpu_w = global_conf.all_cpu_usage ? 420.0f : 190.0f;
+    const float gpu_w = 190.0f;
+    const float ram_w = 150.0f;
+    const float ip_w = 210.0f;
+
+    float content_w = 0.0f;
+    int visible_groups = 0;
+    auto include_group = [&](bool visible, float width) {
+        if (!visible)
+            return;
+        if (visible_groups++)
+            content_w += kOnionBarGap;
+        content_w += width;
+    };
+    include_group(show_fps, fps_w);
+    include_group(show_cpu, cpu_w);
+    include_group(show_gpu, gpu_w);
+    include_group(show_ram, ram_w);
+    include_group(show_ip, ip_w);
+    if (visible_groups == 0)
+        return;
+
+    const bool bottom = global_conf.overlay_pos == OVERLAY_POS_BOTTOM_LEFT ||
+                        global_conf.overlay_pos == OVERLAY_POS_BOTTOM_RIGHT;
+    const bool right = global_conf.overlay_pos == OVERLAY_POS_TOP_RIGHT ||
+                       global_conf.overlay_pos == OVERLAY_POS_BOTTOM_RIGHT;
+    const bool center = global_conf.overlay_pos == OVERLAY_POS_TOP_CENTER;
+    const float bar_y = bottom ? screen_h - kOnionBarHeight : 0.0f;
+    float x = kOnionEdgeInset;
+    if (right)
+        x = screen_w - content_w - kOnionEdgeInset;
+    else if (center)
+        x = (screen_w - content_w) * 0.5f;
+    if (x < kOnionEdgeInset)
+        x = kOnionEdgeInset;
+
+    MonoClass *panelClass =
+        mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Panel");
+    MonoObject *panel = panelClass ? New_Object(panelClass) : nullptr;
+    if (panel) {
+        mono_runtime_object_init(panel);
+        Set_Property(panelClass, panel, "Name",
+                     mono_string_new(Root_Domain, "id_onion_overlay_bg"));
+        Set_Property(panelClass, panel, "X", 0.0f);
+        Set_Property(panelClass, panel, "Y", bar_y);
+        Set_Property(panelClass, panel, "Width", screen_w);
+        Set_Property(panelClass, panel, "Height", kOnionBarHeight);
+        MonoObject *background = CreateUIColor(0.0f, 0.0f, 0.0f, 180.0f / 255.0f);
+        if (background)
+            Set_Property_Invoke(panelClass, panel, "BackgroundColor", background);
+        Set_Property(panelClass, panel, "BackgroundVisibility", true);
+        Set_Property(panelClass, panel, "BackgroundOpacity", 1.0f);
+        Set_Property(panelClass, panel, "BackgroundStyle", 1);
+        Widget_Append_Child(root, panel);
+    } else {
+        shellui_log("[Overlay] OnionHEN translucent panel unavailable");
+    }
+
+    MonoObject *font = CreateUIFont(18, 1, 900);
+    if (!font) {
+        shellui_log("[Overlay] OnionHEN bar font unavailable");
+        return;
+    }
+    const float y = bar_y + 5.0f;
+    const float white = 1.0f;
+    const float fps_r = 1.0f, fps_g = 230.0f / 255.0f, fps_b = 0.0f;
+    const float cpu_r = 102.0f / 255.0f, cpu_g = 1.0f, cpu_b = 102.0f / 255.0f;
+    const float gpu_r = 179.0f / 255.0f, gpu_g = 102.0f / 255.0f, gpu_b = 1.0f;
+    const float ram_r = 1.0f, ram_g = 179.0f / 255.0f, ram_b = 77.0f / 255.0f;
+    const float ip_r = 128.0f / 255.0f, ip_g = 179.0f / 255.0f, ip_b = 1.0f;
+    bool has_group = false;
+    auto begin_group = [&](const char *separator) {
+        if (has_group) {
+            add_onion_overlay_label(root, font, separator, x + 8.0f, y, "|",
+                                    0.75f, 0.75f, 0.75f);
+            x += kOnionBarGap;
+        }
+        has_group = true;
+        return x;
+    };
+
+    if (show_fps) {
+        const float group_x = begin_group("id_fps_sep");
+        add_onion_overlay_label(root, font, "id_fps_label", group_x, y, "FPS",
+                                fps_r, fps_g, fps_b);
+        add_onion_overlay_label(root, font, "id_fps_value", group_x + 46.0f, y,
+                                "--", white, white, white);
+        x = group_x + fps_w;
+    }
+    if (show_cpu) {
+        const float group_x = begin_group("id_cpu_sep");
+        add_onion_overlay_label(root, font, "id_cpu_label", group_x, y, "CPU",
+                                cpu_r, cpu_g, cpu_b);
+        add_onion_overlay_label(root, font, "id_cpu_temp_value", group_x + 46.0f,
+                                y, "--C", white, white, white);
+        add_onion_overlay_label(root, font, "id_cpu_usage_value", group_x + 102.0f,
+                                y, "--%", white, white, white);
+        x = group_x + cpu_w;
+    }
+    if (show_gpu) {
+        const float group_x = begin_group("id_gpu_sep");
+        add_onion_overlay_label(root, font, "id_gpu_label", group_x, y, "GPU",
+                                gpu_r, gpu_g, gpu_b);
+        add_onion_overlay_label(root, font, "id_gpu_temp_value", group_x + 46.0f,
+                                y, "--C", white, white, white);
+        add_onion_overlay_label(root, font, "id_gpu_usage_value", group_x + 102.0f,
+                                y, "--%", white, white, white);
+        x = group_x + gpu_w;
+    }
+    if (show_ram) {
+        const float group_x = begin_group("id_ram_sep");
+        add_onion_overlay_label(root, font, "id_ram_label", group_x, y, "RAM",
+                                ram_r, ram_g, ram_b);
+        add_onion_overlay_label(root, font, "id_ram_value", group_x + 50.0f, y,
+                                "---- MB", white, white, white);
+        x = group_x + ram_w;
+    }
+    if (show_ip) {
+        const float group_x = begin_group("id_ip_sep");
+        add_onion_overlay_label(root, font, "id_ip_label", group_x, y, "IP",
+                                ip_r, ip_g, ip_b);
+        add_onion_overlay_label(root, font, "id_ip_value", group_x + 34.0f, y,
+                                "---.---.---.---", white, white, white);
+    }
+    shellui_log("[Overlay] OnionHEN horizontal bar created groups=%d width=%.0f",
+                visible_groups, content_w);
+}
+
+} // namespace
+
+void CreateOverlayWidgets() {
+    if (global_conf.overlay_fps_style == 2) {
+        create_onion_overlay();
+        return;
+    }
+    if (global_conf.overlay_cpu || global_conf.all_cpu_usage)
+        CreateGameWidget(CREATE_CPU_OVERLAY);
+    if (global_conf.overlay_ram)
+        CreateGameWidget(CREATE_RAM_OVERLAY);
+    if (global_conf.overlay_gpu)
+        CreateGameWidget(CREATE_GPU_OVERLAY);
+    if (global_conf.overlay_fps)
+        CreateGameWidget(CREATE_FPS_OVERLAY);
+    if (global_conf.overlay_ip)
+        CreateGameWidget(CREATE_IP_OVERLAY);
+}
+
+void RebuildOverlayWidgets() {
+    RemoveGameWidget(REMOVE_ALL_OVERLAYS);
+    CreateOverlayWidgets();
 }
 
 extern "C"{
@@ -1281,47 +1472,27 @@ int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
 		if (atoi(value.c_str()) == global_conf.overlay_gpu) {
 			return oOnPress(Instance, element, e);
 		}
-        if (!atoi(value.c_str())) {
-            RemoveGameWidget(REMOVE_GPU_OVERLAY);
-        }
-        else {
-			CreateGameWidget(CREATE_GPU_OVERLAY);
-        }
-
-        global_conf.overlay_gpu = !global_conf.overlay_gpu;
+        global_conf.overlay_gpu = atoi(value.c_str()) != 0;
+        RebuildOverlayWidgets();
     }
     else if (id == "id_overlay_cpu") {
 		if (atoi(value.c_str()) == global_conf.overlay_cpu) {
 			return oOnPress(Instance, element, e);
 		}
-        if (!atoi(value.c_str())) {
-            if (!global_conf.all_cpu_usage) {
-				RemoveGameWidget(REMOVE_CPU_OVERLAY);
-            }
-            else {
+        const bool enabled = atoi(value.c_str()) != 0;
+        if (!enabled && global_conf.all_cpu_usage) {
 				notify("To disable CPU overlay, please disable the All CPU usage option first");
 				return oOnPress(Instance, element, e);
-            }
         }
-        else {
-			CreateGameWidget(CREATE_CPU_OVERLAY);
-            
-        }
-
-        global_conf.overlay_cpu = !global_conf.overlay_cpu;
+        global_conf.overlay_cpu = enabled;
+        RebuildOverlayWidgets();
     }
     else if (id == "id_overlay_ram") {
 		if (atoi(value.c_str()) == global_conf.overlay_ram) {
 			return oOnPress(Instance, element, e);
 		}
-        if (!atoi(value.c_str())) {
-			RemoveGameWidget(REMOVE_RAM_OVERLAY);
-        }
-        else {
-			CreateGameWidget(CREATE_RAM_OVERLAY);   
-        }
-
-        global_conf.overlay_ram = !global_conf.overlay_ram;
+        global_conf.overlay_ram = atoi(value.c_str()) != 0;
+        RebuildOverlayWidgets();
     }
     else if (id == "id_overlay_fps_style") {
         int style = atoi(value.c_str());
@@ -1330,7 +1501,6 @@ int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
         if (style == global_conf.overlay_fps_style)
             return oOnPress(Instance, element, e);
 
-        RemoveGameWidget(REMOVE_FPS_OVERLAY);
         unlink("/system_tmp/fps_enabled");
         unlink("/system_tmp/onionhen_fps_enabled");
         global_conf.overlay_fps_style = style;
@@ -1345,8 +1515,7 @@ int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
         shellui_log("[FPS] selected style=%d eta_marker=%d onion_marker=%d",
                     style, if_exists("/system_tmp/fps_enabled") ? 1 : 0,
                     if_exists("/system_tmp/onionhen_fps_enabled") ? 1 : 0);
-        if (global_conf.overlay_fps)
-            CreateGameWidget(CREATE_FPS_OVERLAY);
+        RebuildOverlayWidgets();
         if (style != 0)
             notify("FPS counter style updated");
     }
@@ -1354,14 +1523,8 @@ int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
 		if (atoi(value.c_str()) == global_conf.overlay_ip) {
 			return oOnPress(Instance, element, e);
 		}
-        if (!atoi(value.c_str())) {
-            RemoveGameWidget(REMOVE_IP_OVERLAY);
-        }
-        else {
-            CreateGameWidget(CREATE_IP_OVERLAY);
-        }
-
-        global_conf.overlay_ip = !global_conf.overlay_ip;
+        global_conf.overlay_ip = atoi(value.c_str()) != 0;
+        RebuildOverlayWidgets();
 	}
     else if (id == "id_overlay_kstuff") {
         if (atoi(value.c_str()) == global_conf.overlay_kstuff) {
@@ -1381,7 +1544,8 @@ int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
             notify("To change CPU overlay mode, please enable the CPU overlay first");
             return oOnPress(Instance, element, e);
 		}
-        global_conf.all_cpu_usage = !global_conf.all_cpu_usage;
+        global_conf.all_cpu_usage = atoi(value.c_str()) != 0;
+        RebuildOverlayWidgets();
     }
     else if (id == "id_overlay_change_pos") {
 
@@ -1399,27 +1563,7 @@ int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
 
         global_conf.overlay_pos = new_position;
         apply_overlay_layout(global_conf);
-
-        if (global_conf.overlay_cpu) {
-            RemoveGameWidget(REMOVE_CPU_OVERLAY);
-            CreateGameWidget(CREATE_CPU_OVERLAY);
-		}
-        if (global_conf.overlay_ram) {
-            RemoveGameWidget(REMOVE_RAM_OVERLAY);
-			CreateGameWidget(CREATE_RAM_OVERLAY);
-        }
-		if (global_conf.overlay_gpu) {
-			RemoveGameWidget(REMOVE_GPU_OVERLAY);
-			CreateGameWidget(CREATE_GPU_OVERLAY);
-        }
-        if (global_conf.overlay_fps) {
-            RemoveGameWidget(REMOVE_FPS_OVERLAY);
-            CreateGameWidget(CREATE_FPS_OVERLAY);
-        }
-        if (global_conf.overlay_ip) {
-            RemoveGameWidget(REMOVE_IP_OVERLAY);
-            CreateGameWidget(CREATE_IP_OVERLAY);
-		}
+        RebuildOverlayWidgets();
     }
     else if (id == "id_enable_kstuff_on_close"){
         global_conf.enable_kstuff_on_close = atoi(value.c_str());

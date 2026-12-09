@@ -360,22 +360,7 @@ void OnRender_Hook(MonoObject* instance)
         rootWidget = Get_Property<MonoObject*>(pui_img, "Sce.PlayStation.PUI.UI2", "Scene", Game, "RootWidget");
         font = CreateUIFont(22, 0, 0);           // Regular font for values
 
-        // GPU row - Green label (BOLD), Orange values - Better spacing
-        if (global_conf.overlay_cpu) {
-            CreateGameWidget(CREATE_CPU_OVERLAY);
-        }
-        if (global_conf.overlay_ram) {
-            CreateGameWidget(CREATE_RAM_OVERLAY);
-        }
-        if (global_conf.overlay_gpu) {
-            CreateGameWidget(CREATE_GPU_OVERLAY);
-        }
-        if (global_conf.overlay_fps) {
-            CreateGameWidget(CREATE_FPS_OVERLAY);
-        }
-		if (global_conf.overlay_ip) {
-			CreateGameWidget(CREATE_IP_OVERLAY);
-		}
+        CreateOverlayWidgets();
 
         Do_Once = true;
     }

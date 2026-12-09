@@ -101,6 +101,8 @@ struct WidgetConfig {
 
 void RemoveGameWidget(RemoveWidget widget);
 void CreateGameWidget(CreateWidget widget);
+void CreateOverlayWidgets();
+void RebuildOverlayWidgets();
 
 struct LaunchAppParam
 {

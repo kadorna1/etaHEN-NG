@@ -34,7 +34,7 @@
              <list_item id="id_overlay_pos_4" title="Bottom Right" value="3"/>
              <list_item id="id_overlay_pos_5" title="Top Center" value="4"/>
            </list>
-           <list id="id_overlay_fps_style" title="FPS Counter Style" second_title="Choose a style or turn it off. PS5-native games use the native FPS sampler.">
+           <list id="id_overlay_fps_style" title="FPS Counter Style" second_title="etaHEN: stacked sensors. OnionHEN: translucent horizontal bar. PS5-native FPS uses the native sampler.">
              <list_item id="id_overlay_fps_style_off" title="Off" value="0"/>
              <list_item id="id_overlay_fps_style_etahen" title="etaHEN" value="1"/>
              <list_item id="id_overlay_fps_style_onionhen" title="OnionHEN" value="2"/>
