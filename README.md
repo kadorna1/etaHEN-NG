@@ -1,267 +1,74 @@
-# etaHEN - AIO Homebrew enabler
+# etaHEN-NG 2.5C
 
-![etaHEN](https://github.com/LightningMods/etaHEN/blob/main/etaHEN-Icon.jpg)
+![etaHEN-NG](https://github.com/kadorna1/etaHEN-NG/blob/main/etaHEN-Icon.jpg)
 
-## 🚀 **Support the Project**
+etaHEN-NG is a community fork of the [etaHEN/etaHEN](https://github.com/etaHEN/etaHEN) all-in-one homebrew enabler for jailbroken PlayStation 5 consoles. This repository is owned by `kadorna1`; GitHub records `etaHEN/etaHEN` as its parent project. It keeps etaHEN features and credits while maintaining a firmware-aware ShellUI port and integrating upstream kstuff-ng.
 
-If you find this project useful and would like to support its continued development, consider buying me a coffee!
-[![GitHub Sponsers](https://www.ko-fi.com/img/githubbutton_sm.svg)](https://github.com/sponsors/LightningMods)
+**Current release: etaHEN-NG 2.5C (stable)**
 
-## Building from Source
+## 2.5C changes
 
-The Source code is provided in the Source code folder under GPLv3 with all the necessary files to build it as required under GPLv3 
-However I will not be providing instructions on how to build it since any dev should know how to use cmake 
+- Added independent Game Overlay Menu toggles for CPU temperature, GPU temperature, and fan speed.
+- The fan reading is current fan PWM duty converted to a percentage. It is not an RPM reading.
+- CPU and GPU temperature toggles operate independently from CPU usage and GPU VRAM usage.
+- Preserved the etaHEN stacked overlay and OnionHEN translucent horizontal bar, with sensor groups displayed side by side in OnionHEN style.
+- Removed unused legacy kstuff-lite payloads, the obsolete kstuff archive, and generated build-temporary files from the source tree. Removed the old Toolbox downloader that fetched non-NG kstuff and claimed to replace the bundled startup payload.
 
-## Official PS5 exploit website 
-- https://tinyurl.com/PS5IPV6 (requires you to manually send the payload but has the best stability)
-- https://ps5jb.pages.dev/ (auto loads the payload for you, id recommend the IPV6 exploit over UMTX)
-
-## Recommended self-host exploits
-- [Modified IPV6 exploit for etaHEN support](https://github.com/LightningMods/PS5-IPV6-Kernel-Exploit)
-
-## Payload PowerShell Script usage for Windows (send_payload.ps1)
-
-if you haven't already, you will need to either enable script execution globally via 
-
-```
-Set-ExecutionPolicy Bypass
-```
-in an admin PowerShell window or run the script with this command after replacing the script path
-
-```
-powershell.exe -ExecutionPolicy Bypass -File C:\Path\To\send_payload.ps1
-```
-**Script Usage**
-
-```
-.\send_payload.ps1 -Payload "C:\path\to\example.elf" -IP "192.168.xxx.xxx" -Port XXXX
-```
-
-**OR**
-
-```
-.\send_payload.ps1
-
-cmdlet send_payload.ps1 at command pipeline position 1
-Supply values for the following parameters:
-(Type !? for Help.)
-Payload: C:\path\to\example.elf
-IP: 192.168.xxx.xxx
-Port: XXXX
-```
-- Common Ports: SB elfldr 9021, exploit elfldr 9020
+See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the complete change list against the etaHEN parent and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the source audit and credits.
 
 ## Features
- - ★ etaHEN toolbox (debug settings replacement)
- - Custom etaHEN [Plugins](https://github.com/LightningMods/etaHEN-SDK/tree/main/Plugin_samples)
- - [Toolbox] Install the Homebrew Store on the console
- - [Toolbox] ★Rest Mode Options
- - [Toolbox] Remote Play Menu
- - [Toolbox] Plugin / Payload ELF Menu with auto start options
- - [Toolbox] External HDD Menu
- - [Toolbox] TestKit Menu  
- - [Toolbox] Kstuff menu
- - [Toolbox] Game Overlay Menu
- - [Toolbox] Cheats Menu (WIP)
- - [Toolbox] Controller Shortcuts
- - [Toolbox] PS5 webMAN Games menu
- - [Toolbox] Custom Game Options Menu
- - [Toolbox] Display Title IDs on Home menu
- - [Toolbox] Disable toolbox auto start
- - [Toolbox] Blu-Ray license activation 
- - [Toolbox] Disc auto eject for BD-J and LUA based exploits
- - [Toolbox] etaHEN credits and supporters
- - [Toolbox] Custom debug settings text and icon
- - [Toolbox] Auto open menu after etaHEN loads
- - [Toolbox] a number of different toolbox settings
- - React bundle (all FWs) & Self (only on 2.xx) FTP decryption Support
- - 2 seperate daemons for improved stability and reliability
- - The Util daemon will be auto restarted by the main etaHEN daemon
- - Custom System Software version (custom System info)
- - kstuff for fself and fpkg support 
- - etaHEN log in /data/etaHEN
- - (optional) System-wide controller shortcut to open itemzflow
- - Debug Settings
- - Game Dumper (Intrgrated with Itemzflow)
- - HEN config file for settings
- - Jailbreak IPC call (jailbreaks Homebrew apps)
- - Update blocker (unmounts update partition)
- - *Optional* Illusions cheats/patches [Plugin](https://github.com/LightningMods/etaHEN-SDK/tree/main/Plugin_samples/Illusion_cheats)
- - *Optional* FTP server on port 1337
- - *Optional* /data allowed inside apps sandboxes
- - Klog server on port 9081
- - elf loader on port 9021 (use Johns elfldr)
- - *Optional* PS5Debug
- - Itemzflow intergration
- - *Optional* Discord RPC server on port 8000, click [here](https://github.com/jeroendev-one/ps5-rpc-client) for setup instructions 
- - *Optional* Direct PKG installer V2 service with WebUI on http://PS5_IP:12800
- - *Optional* Direct PKG installer service on port 9090
 
-## etaHEN SDK
-make your own custom plugins via the [etaHEN SDK](https://github.com/lightningmods/etaHEN-SDK)
-More info [Here](https://github.com/LightningMods/etaHEN-SDK/blob/main/README.md)
+- etaHEN-NG Toolbox in Settings, with a Home screen shortcut on supported firmware.
+- Embedded kstuff-ng v1.04 startup through the first-hop ELF loader, with readiness and firmware checks.
+- Firmware-profiled ShellUI paths and compatibility checks; the current source-backed etaHEN userland profile set ends at firmware 13.60.
+- Game Overlay Menu with Off, etaHEN, and OnionHEN FPS styles; five placement choices including Top Center.
+- CPU and GPU usage, independently selectable CPU and GPU temperatures, optional fan duty, RAM, IP, and FPS readings.
+- etaHEN plugins and payloads, Game Dumper integration, FTP and Klog services, cheats, game options, Rest Mode controls, and the other inherited etaHEN Toolbox features.
 
-## Upcoming features
- - [Toolbox] FPS Counter
- - More userland patches
- - Improved PS5 Game support (itemzflow)
- - More (consider donating)
+## Compatibility
 
-## etaHEN INI Configuration file 
-etaHEN's ini settings file can be found at `/data/etaHEN/config.ini` and can be accessed using the built-in FTP
-and is automatically created when you run etaHEN for the first time
+The bootstrapper requires an exact firmware profile before kernel-facing startup. The checked-in profile set includes firmware through 13.60. The kstuff-ng source contains newer offset tables, but those tables do not extend etaHEN-NG userland support. See [BUILDING-NG.md](BUILDING-NG.md) for the exact profile scope and startup checks.
 
-| INI Key             | Description                                                 | Default value |
-|---------------------|-------------------------------------------------------------|---------------|
-| `PS5Debug`          | 0 = disables PS5Debug (Sistr0) auto load, 1 = enable PS5Debug auto load | 0 (disabled) |
-| `FTP`               | 0 = disables etaHEN built-in FTP, 1 = enables it          | 1 (enabled) |
-| `discord_rpc`       | 0 = disables Discord RPC server, 1 = enables it           | 0 (disabled) |
-| `toolbox_auto_start` | 0 = disabled, 1 = enabled                                 | 1 (enabled) |
-| `Allow_data_in_sandbox` | 0 = disables /data in an apps sandbox, 1 = enables it | 1 (enabled) |
-| `DPI`               | 0 = disables The Direct PKG Installer service, 1 = enables it | 0 (disabled) |
-| `DPI_v2`            | 0 = disables DPI version 2, 1 = enables it                | 0 (disabled) |
-| `Klog`              | 0 = disables kernel logging, 1 = enables it               | 0 (disabled) |
-| `ALLOW_FTP_DEV_ACCESS` | 0 = disables FTP developer access, 1 = enables it      | 0 (disabled) |
-| `StartOption`       | 0=None, 1=Home menu, 2=Settings, 3=Toolbox, 4=itemzflow  | 0 (None) |
-| `Rest_Mode_Delay_Seconds` | Delay in seconds before patching shellui coming out rest mode | 0 (no delay) |
-| `Util_rest_kill`    | 0 = don't kill the util daemon during rest, 1 = Do kill it on rest | 0 (disabled) |
-| `Game_rest_kill`    | 0 = don't kill the open game during rest, 1 = Do kill it on rest | 0 (disabled) |
-| `disable_toolbox_auto_start_for_rest_mode` | 0 = disabled, 1 = enabled | 0 (disabled) |
-| `libhijacker_cheats` | 0 = disables libhijacker cheats, 1 = enables it          | 0 (disabled) |
-| `launch_itemzflow`  | 0 = disabled, 1 = enables auto launch of itemzflow        | 0 (disabled) |
-| `testkit`           | 0 = disabled, 1 = enables testkit mode                    | 0 (disabled) |
-| `Display_tids`      | 0 = disabled, 1 = enables display of title IDs            | 0 (disabled) |
-| `APP_JB_Debug_Msg`  | 0 = disabled, 1 = enables app jailbreak debug messages    | 0 (disabled) |
-| `etaHEN_Game_Options` | 0 = disabled, 1 = enables etaHEN game options           | 1 (enabled) |
-| `auto_eject_disc`   | 0 = disabled, 1 = enables automatic disc ejection         | 0 (disabled) |
-| `Cheats_shortcut_opt` | Multi-select option for cheats shortcut                 | 0 (CHEATS_SC_OFF) |
-| `Toolbox_shortcut_opt` | Multi-select option for toolbox shortcut               | 0 (TOOLBOX_SC_OFF) |
-| `Games_shortcut_opt` | Multi-select option for games shortcut                   | 0 (GAMES_SC_OFF) |
-| `Kstuff_shortcut_opt` | Multi-select option for kstuff shortcut                | 0 (KSTUFF_SC_OFF) |
-| `auto_eject_disc`  | 0 = disabled, 1 = enabled        | 0 (disabled) |
-| `overlay_ram`           | 0 = disabled, 1 = enabled                    | 0 (disabled) |
-| `overlay_cpu`      | 0 = disabled, 1 = enabled            | 0 (disabled) |
-| `overlay_gpu`  | 0 = disabled, 1 = enabled    | 0 (disabled) |
-| `overlay_ip` | 0 = disabled, 1 = enabled           | 1 (enabled) |
-| `overlay_kstuff` | 0 = disabled, 1 = enabled           | 1 (enabled) |
-| `Overlay_pos` | Multi-select option for game overlay                | 0 (OVERLAY_POS_TOP_LEFT) |
+The base launcher, Toolbox, FPS styles, game launch, and Rest Mode were exercised on hardware with the previous build. The new 2.5C sensor toggles have not yet been independently verified on console hardware. GitHub Actions builds and packages the release.
 
-## DPI API details for tool creators 
-etaHEN's Direct PKG Installer currently is very simple and is considered a WIP
-the service flow is as follows
+## Quick start
 
-1. Connect to etaHEN's TCP server via port 9090 (using the PS5s IP)
-2. Send a URL to etaHEN in the following json format
-```
-{ "url" : "http://xxxx" }
-```
-3. etaHEN will then send back the return value (0 on success)
-```
-{ "res" : "0" }
-```
-4. etaHEN will close the client socket after the return json is sent
+1. Jailbreak the console and start a compatible first-hop `elfldr` listening on port `9021`.
+2. Send `etaHEN-NG.elf` from the 2.5C release once after boot.
+3. Let etaHEN-NG load its bundled kstuff-ng and services, then open `Settings > etaHEN-NG Toolbox`.
 
+Do not preload another kstuff payload. etaHEN-NG checks for an already-active kstuff instance and stops startup if it detects a conflict.
 
-## Jailbreaking an app (FPKG) using etaHEN (non-whitelist method, Network and Legacy CMD server toolbox setting required)
+## Build from source
 
-```
-enum Commands : int {
-  INVALID_CMD = -1,
-  ACTIVE_CMD = 0,
-  LAUNCH_CMD,
-  PROCLIST_CMD,
-  KILL_CMD,
-  KILL_APP_CMD,
-  JAILBREAK_CMD
-};
+Read [BUILDING-NG.md](BUILDING-NG.md) for the pinned toolchain, source revisions, firmware checks, and startup flow. The GitHub Actions workflow builds the ELF and bootstrapper, verifies checksums, and publishes a stable release when a `v*` tag is pushed.
 
-struct HijackerCommand
-{
-  int magic = 0xDEADBEEF;
-  Commands cmd = INVALID_CMD;
-  int PID = -1;
-  int ret = -1337;
-  char msg1[0x500];
-  char msg2[0x500];
-};
+The current build uses PS5 Payload SDK v0.43 and kstuff-ng v1.04 at commit `81264f45cf0fe1cb920710e143f39dd968db46ea`. The build downloads and checksum-verifies PS5Debug-NG and ps5-app-dumper payloads before embedding them.
 
-int HJOpenConnectionforBC() {
+## Game overlay settings
 
-  SceNetSockaddrIn address;
-  address.sin_len = sizeof(address);
-  address.sin_family = AF_INET;
-  address.sin_port = sceNetHtons(9028); //command serve port
-  memset(address.sin_zero, 0, sizeof(address.sin_zero));
-  sceNetInetPton(AF_INET, "127.0.0.1", &address.sin_addr.s_addr);
+| Menu option | Stored setting | Description |
+|---|---|---|
+| FPS Counter Style | `overlay_fps_style` | `0` Off, `1` etaHEN, `2` OnionHEN |
+| CPU Section | `overlay_cpu` | Average CPU usage; the All CPU Core option is separate |
+| CPU Temperature | `overlay_cpu_temp` | CPU temperature in Celsius |
+| GPU Section | `overlay_gpu` | VRAM usage shown in the GPU group |
+| GPU Temperature | `overlay_gpu_temp` | SoC sensor 0 temperature shown as GPU temperature |
+| Fan Speed | `overlay_fan_speed` | Current PWM duty from 0 to 100 percent, not RPM |
+| RAM Section | `overlay_ram` | Used RAM |
+| IP Address Section | `overlay_ip` | Console IP address |
+| Overlay Position | `Overlay_pos` | Top Left, Top Right, Bottom Left, Bottom Right, or Top Center |
 
-  int socket = sceNetSocket("IPC_CMD_SERVER", AF_INET, SOCK_STREAM, 0);
-  if (sceNetConnect(socket, (SceNetSockaddr*)&address, sizeof(address)) < 0) {
-    close(socket), socket = -1;
-  }
+Settings are stored in `/data/etaHEN/config.ini`. Existing configs without the new temperature keys inherit the prior CPU/GPU section toggles, preserving the former overlay behavior. Fan duty is off by default.
 
-  return socket;
-}
+## Thanks
 
-bool HJJailbreakforBC(int& sock) {
+Thanks to the [etaHEN project](https://github.com/etaHEN/etaHEN), owned by the `etaHEN` GitHub organization and built on the work of LightningMods and its contributors; to [EchoStretch](https://github.com/EchoStretch) for [kstuff-ng](https://github.com/EchoStretch/kstuff-ng); and to [kadorna1](https://github.com/kadorna1) for the [OnionHEN-NG fork](https://github.com/kadorna1/onionHEN-NG), whose parent is [aydencharles/onionHEN](https://github.com/aydencharles/onionHEN).
 
-  // send jailbreak IPC command
-  HijackerCommand cmd;
-  cmd.PID = getpid();
-  cmd.cmd = JAILBREAK_CMD;
+Thanks as well to the maintainers of the [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk), [elfldr](https://github.com/ps5-payload-dev/elfldr), [Byepervisor](https://github.com/PS5Dev/Byepervisor), [libhijacker](https://github.com/astrelsky/libhijacker), [libNidResolver](https://github.com/astrelsky/libNidResolver), [NineS](https://github.com/buzzer-re/NineS), [PS5-SELF-Decrypter](https://github.com/Cryptogenic/PS5-SELF-Decrypter), and the other projects listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-  if (send(sock, (void*)&cmd, sizeof(cmd), MSG_NOSIGNAL) == -1) {
-      puts("failed to send command");
-      return false;
-  }
-  else {
-    // get ret val from daemon
-    recv(sock, reinterpret_cast<void*>(&cmd), sizeof(cmd), MSG_NOSIGNAL);
-    close(sock), sock = -1;
-    if (cmd.ret != 0 && cmd.ret != -1337) {
-      puts("Jailbreak has failed");
-      return false;
-    }
-    return true;
-  }
+The etaHEN upstream README credits John Tornblom / PS5-Payload-dev, Buzzer, sleirsgoevy, ChendoChap, astrelsky, illusion, CTN and SiSTR0, and Nomadic, along with its testers and users. etaHEN-NG-specific patches in this fork are by **kadorna1**.
 
-  return false;
-}
+## License
 
-int main()
-{
-
-     int ret = HJOpenConnectionforBC();
-     if (ret < 0) {
-         puts("Failed to connect to daemon");
-         return -1;
-     }
-     if (!HJJailbreakforBC(ret))
-     {
-          puts("Jailbreak failed");
-          return -1;
-     }
-
-     return 0;
-}
-```
-
-## Contributors
-- [John Tornblom / PS5-Payload-dev](https://github.com/john-tornblom)
-- [Buzzer](https://github.com/buzzer-re)
-- [sleirsgoevy](https://github.com/sleirsgoevy)
-- [ChendoChap](https://github.com/ChendoChap)
-- [astrelsky](https://github.com/astrelsky)
-- [illusion](https://github.com/illusion0001)
-- CTN & [SiSTR0](https://github.com/SiSTR0) for PS5Debug
-- [Nomadic](https://github.com/jeroendev-one) (Discord RPC feature)
-
-## Testers
-- [Echo Stretch](https://twitter.com/StretchEcho)
-- [idlesauce](https://github.com/idlesauce)
-- [Dizz](https://github.com/DizzRL)
-- [BedroZen](https://twitter.com/BedroZen)
-- [MODDED WARFARE](https://twitter.com/MODDED_WARFARE)
-
-
-## Join us on the Support Discord
-- https://discord.gg/xs2F46tKzK
+The etaHEN-NG project source is distributed under the repository [GPL-3.0 license](LICENSE). Bundled components and platform import libraries retain their own notices and terms; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

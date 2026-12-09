@@ -98,6 +98,7 @@ extern "C" {
     int sceKernelMprotect(void *addr, size_t len, int prot);
     ssize_t _read(int, void *, size_t);
     int sceKernelGetProcessName(int pid, char *name);
+    int sceKernelSetProcessName(const char *name);
     void free(void *);
     int sceShellCoreUtilRequestEjectDevice(const char *path);
 
@@ -299,12 +300,14 @@ int ItemzLaunchByUri(const char* uri) {
 bool cmd_enable_toolbox();
 void LoadSettings();
 bool is_800 = false;
+void start_onion_fps_sampler();
 int main() {
     char buz[255];
     pthread_t fifo_thr = nullptr;
     pthread_t pt_thr = nullptr;
     pthread_t msg_thr = nullptr;
     
+    sceKernelSetProcessName("etaHEN Daemon");
     sceNetCtlInit();
     sceUserServiceInitialize(&DEFAULT_PRIORITY);
     puts("daemon entered");
@@ -337,6 +340,7 @@ int main() {
 
 
     LoadSettings();
+    start_onion_fps_sampler();
 
 #if 0
     // Check if running on a test kit
@@ -386,10 +390,10 @@ int main() {
      "        }\n"
      "      },\n"
      "      \"message\": {\n"
-     "        \"body\": \"etaHEN 2.5B AIO HEN By LM\"\n"
+     "        \"body\": \"etaHEN-NG 2.5C AIO HEN By LM & kadorna1\"\n"
      "      },\n"
      "      \"subMessage\": {\n"
-     "        \"body\": \"Welcome to etaHEN\"\n"
+     "        \"body\": \"Welcome to etaHEN-NG\"\n"
      "      },\n"
      "      \"actions\": [\n"
      "        {\n"
@@ -412,7 +416,7 @@ int main() {
      "            }\n"
      "          },\n"
      "          \"message\": {\n"
-     "            \"body\": \"etaHEN Running\"\n"
+     "            \"body\": \"etaHEN-NG Running\"\n"
      "          }\n"
      "        }\n"
      "      }\n"

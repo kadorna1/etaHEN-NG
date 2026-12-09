@@ -26,9 +26,13 @@ along with this program; see the file COPYING. If not, see
 #include <cstdint>
 #include <iostream>
 #include "webserver.hpp"
+#include <onion/fps_sample.h>
 
 #include <unistd.h>
 #include <util.hpp>
+
+static int (*sceKernelGetCurrentFanDuty)(uint16_t *out_duty,
+                                         uint64_t *out_chassis_info) = nullptr;
 
 std::string dec_xml_str;
 std::string dec_list_xml_str;
@@ -278,44 +282,6 @@ void calc_usage(unsigned int idle_tid[8], thread_usages* cur, thread_usages* pre
 extern bool app_launched;
 
 
-class AtomicString {
-    mutable std::mutex mtx;
-    std::string value;
-
-public:
-    void store(const std::string& str) {
-        std::lock_guard<std::mutex> lock(mtx);
-        value = str;
-    }
-
-    std::string load() const {
-        std::lock_guard<std::mutex> lock(mtx);
-        return value;
-    }
-};
-
-void* search_bytes(const void* haystack, size_t haystack_len,
-    const void* needle, size_t needle_len){
-
-    if (needle_len == 0 || needle_len > haystack_len) {
-        return NULL;
-
-    }
-
-    const unsigned char* h = (const unsigned char*)haystack;
-    const unsigned char* n = (const unsigned char*)needle;
-
-
-    for (size_t i = 0; i <= haystack_len - needle_len; i++) {
-        if (memcmp(&h[i], n, needle_len) == 0) {
-            return (void*)&h[i];
-
-        }
-    }
-
-    return NULL;
-
-}
 void ShellHexDump(const void* data, size_t size) {
     const unsigned char* byteData = static_cast<const unsigned char*>(data);
     char line[256];
@@ -350,39 +316,6 @@ void ShellHexDump(const void* data, size_t size) {
         shellui_log(line);
     }
 }
-AtomicString fps_string;
-ssize_t(*read_orig)(int fd, void *buf, size_t count) = nullptr;
-ssize_t read_hook(int fd, void* buf, size_t count) {
-    ssize_t ret = read_orig(fd, buf, count);
-   // shellui_log("read_hook called: fd=%d, count=%zu, ret=%zd", fd, count, ret);
-    if (count == 65536) {
-        void* found = search_bytes(buf, 100, "FPS", 3);
-        if (found) {
-            const char* fps_ptr = (const char*)found;
-
-            // Skip "FPS" and any separators (: = space etc)
-            fps_ptr += 3; // Skip "FPS"
-            while (*fps_ptr && !isdigit(*fps_ptr)) {
-                fps_ptr++;
-            }
-
-            // Extract the number
-            std::string fps_value;
-            while (*fps_ptr && (isdigit(*fps_ptr) || *fps_ptr == '.')) {
-                fps_value += *fps_ptr;
-                fps_ptr++;
-            }
-
-            if (!fps_value.empty()) {
-                fps_string.store(fps_value);
-              //  shellui_log("Captured FPS: %s", fps_value.c_str());
-            }
-            return -1;
-        }
-    }
-    return ret;
-}
-
 int get_ip_address(char* ip_address);
 void OnRender_Hook(MonoObject* instance)
 {
@@ -397,15 +330,17 @@ void OnRender_Hook(MonoObject* instance)
     static MonoObject* cpu_temp_value = nullptr;
     static MonoObject* cpu_usage_value = nullptr;
 
+    static MonoObject* fan_value = nullptr;
     static MonoObject* ram_value = nullptr;
     static MonoObject* fps_value = nullptr;
 
 
-    char GPU_TEMP[32];
-    char GPU_USAGE[32];
-    char CPU_TEMP[32];
-    char CPU_USAGE[120];
-    char RAM_STR[32];
+    char GPU_TEMP[32] = "--C";
+    char GPU_USAGE[32] = "--%";
+    char CPU_TEMP[32] = "--C";
+    char CPU_USAGE[120] = "--%";
+    char FAN_SPEED[32] = "--%";
+    char RAM_STR[32] = "--- MB";
 
     static int wait = 0;
     int SOC_temp = 0;
@@ -413,12 +348,6 @@ void OnRender_Hook(MonoObject* instance)
 
     if (!Do_Once)
     {
-#if 1
-        fps_string.store("LOADING");
-#else
-        fps_string.store("NOT SUPPORTED IN THIS BUILD");
-#endif
-	//	shellui_log("string %s", fps_string.load().c_str());
         int Thread_Count = 3072;
         if (!sceKernelGetCpuUsage((Proc_Stats*)&Stat_Data, (int*)&Thread_Count) && Thread_Count > 0)
         {
@@ -436,22 +365,7 @@ void OnRender_Hook(MonoObject* instance)
         rootWidget = Get_Property<MonoObject*>(pui_img, "Sce.PlayStation.PUI.UI2", "Scene", Game, "RootWidget");
         font = CreateUIFont(22, 0, 0);           // Regular font for values
 
-        // GPU row - Green label (BOLD), Orange values - Better spacing
-        if (global_conf.overlay_cpu) {
-            CreateGameWidget(CREATE_CPU_OVERLAY);
-        }
-        if (global_conf.overlay_ram) {
-            CreateGameWidget(CREATE_RAM_OVERLAY);
-        }
-        if (global_conf.overlay_gpu) {
-            CreateGameWidget(CREATE_GPU_OVERLAY);
-        }
-        if (global_conf.overlay_fps) {
-            CreateGameWidget(CREATE_FPS_OVERLAY);
-        }
-		if (global_conf.overlay_ip) {
-			CreateGameWidget(CREATE_IP_OVERLAY);
-		}
+        CreateOverlayWidgets();
 
         Do_Once = true;
     }
@@ -501,12 +415,26 @@ void OnRender_Hook(MonoObject* instance)
         // Get GPU usage (estimate based on VRAM usage)
         if (global_conf.overlay_gpu) 
         {
-            // Get temperatures
-            sceKernelGetSocSensorTemperature(0, &SOC_temp);
-            snprintf(GPU_TEMP, sizeof(GPU_TEMP), "%dC", SOC_temp);
             Get_Page_Table_Stats(1, 2, &VRAM.Used, &VRAM.Free, &VRAM.Total);
-            VRAM.Percentage = (((float)VRAM.Used / (float)VRAM.Total) * 100.0f);
-            snprintf(GPU_USAGE, sizeof(GPU_USAGE), "%.0f%%", VRAM.Percentage);
+            if (VRAM.Total > 0) {
+                VRAM.Percentage = (((float)VRAM.Used / (float)VRAM.Total) * 100.0f);
+                snprintf(GPU_USAGE, sizeof(GPU_USAGE), "%.0f%%", VRAM.Percentage);
+            }
+        }
+        if (global_conf.overlay_gpu_temp &&
+            sceKernelGetSocSensorTemperature(0, &SOC_temp) == 0)
+            snprintf(GPU_TEMP, sizeof(GPU_TEMP), "%dC", SOC_temp);
+        if (global_conf.overlay_fan_speed) {
+            uint16_t fan_duty_q10 = 0;
+            uint64_t chassis_info = 0;
+            if (sceKernelGetCurrentFanDuty &&
+                sceKernelGetCurrentFanDuty(&fan_duty_q10, &chassis_info) == 0) {
+                unsigned int fan_percent =
+                    (static_cast<unsigned int>(fan_duty_q10) * 100u + 512u) / 1024u;
+                if (fan_percent > 100u)
+                    fan_percent = 100u;
+                snprintf(FAN_SPEED, sizeof(FAN_SPEED), "%u%%", fan_percent);
+            }
         }
         if(global_conf.overlay_ip)
         {
@@ -516,24 +444,34 @@ void OnRender_Hook(MonoObject* instance)
             Set_Property(mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label"), ip_value, "Text", mono_string_new(Root_Domain, ip_address));
 		}
 
-        if (global_conf.overlay_gpu) {
-            // Update GPU values
+        if (global_conf.overlay_gpu_temp) {
             gpu_temp_value = Invoke<MonoObject*>(pui_img, mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Widget"), Get_Property<MonoObject*>(pui_img, "Sce.PlayStation.PUI.UI2", "Scene", Game, "RootWidget"), "FindWidgetByName", mono_string_new(Root_Domain, "id_gpu_temp_value"));
-            Set_Property(mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label"), gpu_temp_value, "Text", mono_string_new(Root_Domain, GPU_TEMP));
-
-            gpu_usage_value = Invoke<MonoObject*>(pui_img, mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Widget"), Get_Property<MonoObject*>(pui_img, "Sce.PlayStation.PUI.UI2", "Scene", Game, "RootWidget"), "FindWidgetByName", mono_string_new(Root_Domain, "id_gpu_usage_value"));
-            Set_Property(mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label"), gpu_usage_value, "Text", mono_string_new(Root_Domain, GPU_USAGE));
+            if (gpu_temp_value)
+                Set_Property(mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label"), gpu_temp_value, "Text", mono_string_new(Root_Domain, GPU_TEMP));
         }
-        if (global_conf.overlay_cpu || global_conf.all_cpu_usage) {
-            sceKernelGetCpuTemperature(&CPU_temp);
-            // Format temperature strings
-            snprintf(CPU_TEMP, sizeof(CPU_TEMP), "%dC", CPU_temp);
-            // Update CPU values
-            cpu_temp_value = Invoke<MonoObject*>(pui_img, mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Widget"), Get_Property<MonoObject*>(pui_img, "Sce.PlayStation.PUI.UI2", "Scene", Game, "RootWidget"), "FindWidgetByName", mono_string_new(Root_Domain, "id_cpu_temp_value"));
-            Set_Property(mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label"), cpu_temp_value, "Text", mono_string_new(Root_Domain, CPU_TEMP));
 
+        if (global_conf.overlay_gpu) {
+            gpu_usage_value = Invoke<MonoObject*>(pui_img, mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Widget"), Get_Property<MonoObject*>(pui_img, "Sce.PlayStation.PUI.UI2", "Scene", Game, "RootWidget"), "FindWidgetByName", mono_string_new(Root_Domain, "id_gpu_usage_value"));
+            if (gpu_usage_value)
+                Set_Property(mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label"), gpu_usage_value, "Text", mono_string_new(Root_Domain, GPU_USAGE));
+        }
+        if (global_conf.overlay_cpu_temp) {
+            if (sceKernelGetCpuTemperature(&CPU_temp) == 0)
+                snprintf(CPU_TEMP, sizeof(CPU_TEMP), "%dC", CPU_temp);
+            cpu_temp_value = Invoke<MonoObject*>(pui_img, mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Widget"), Get_Property<MonoObject*>(pui_img, "Sce.PlayStation.PUI.UI2", "Scene", Game, "RootWidget"), "FindWidgetByName", mono_string_new(Root_Domain, "id_cpu_temp_value"));
+            if (cpu_temp_value)
+                Set_Property(mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label"), cpu_temp_value, "Text", mono_string_new(Root_Domain, CPU_TEMP));
+        }
+
+        if (global_conf.overlay_cpu || global_conf.all_cpu_usage) {
             cpu_usage_value = Invoke<MonoObject*>(pui_img, mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Widget"), Get_Property<MonoObject*>(pui_img, "Sce.PlayStation.PUI.UI2", "Scene", Game, "RootWidget"), "FindWidgetByName", mono_string_new(Root_Domain, "id_cpu_usage_value"));
-            Set_Property(mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label"), cpu_usage_value, "Text", mono_string_new(Root_Domain, CPU_USAGE));
+            if (cpu_usage_value)
+                Set_Property(mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label"), cpu_usage_value, "Text", mono_string_new(Root_Domain, CPU_USAGE));
+        }
+        if (global_conf.overlay_fan_speed) {
+            fan_value = Invoke<MonoObject*>(pui_img, mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Widget"), Get_Property<MonoObject*>(pui_img, "Sce.PlayStation.PUI.UI2", "Scene", Game, "RootWidget"), "FindWidgetByName", mono_string_new(Root_Domain, "id_fan_value"));
+            if (fan_value)
+                Set_Property(mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label"), fan_value, "Text", mono_string_new(Root_Domain, FAN_SPEED));
         }
         if(global_conf.overlay_ram) 
         {
@@ -542,8 +480,64 @@ void OnRender_Hook(MonoObject* instance)
             Set_Property(mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label"), ram_value, "Text", mono_string_new(Root_Domain, RAM_STR));
 		}
         if (global_conf.overlay_fps) {
-            // Update FPS value
-            std::string current_fps = fps_string.load();
+            // etaHEN's injected flip hook provides the preferred feed for
+            // supported PS4 BC titles. PS5-native games have no etaHEN feed,
+            // so etaHEN visual style falls back to the native sampler.
+            std::string current_fps = "--";
+            OnionFpsSample sample{};
+            const bool eta_style = global_conf.overlay_fps_style == 1;
+            int sample_status = eta_style ? etahen_fps_read(&sample)
+                                          : onion_fps_read(&sample);
+            int native_status = ONION_FPS_READ_INVALID;
+            bool used_native_fallback = false;
+            bool sample_available = sample_status == ONION_FPS_READ_OK &&
+                                    sample.fps >= 1.0f;
+            if (eta_style && !sample_available) {
+                OnionFpsSample native_sample{};
+                native_status = onion_fps_read(&native_sample);
+                const bool is_native_counter =
+                    (native_sample.source & ONION_FPS_SRC_BC) == 0;
+                if (native_status == ONION_FPS_READ_OK &&
+                    native_sample.fps >= 1.0f && is_native_counter) {
+                    sample = native_sample;
+                    sample_status = ONION_FPS_READ_OK;
+                    sample_available = true;
+                    used_native_fallback = true;
+                }
+            }
+            if (sample_available) {
+                char formatted[16];
+                if (sample.fps >= 100.0f)
+                    snprintf(formatted, sizeof(formatted), "%.0f", sample.fps);
+                else
+                    snprintf(formatted, sizeof(formatted), "%.1f", sample.fps);
+                current_fps = formatted;
+                static unsigned int eta_reader_samples = 0;
+                static unsigned int onion_reader_samples = 0;
+                unsigned int &logged_samples =
+                    eta_style ? eta_reader_samples : onion_reader_samples;
+                if (logged_samples++ < 3)
+                    shellui_log("[FPS-%s] sample pid=%d tid=%s fps=%s source=0x%02x%s",
+                                eta_style ? "etaHEN" : "OnionHEN", sample.pid,
+                                sample.title_id, formatted, sample.source,
+                                used_native_fallback ? " fallback=OnionHEN-native" : "");
+            } else {
+                static unsigned int eta_reader_failures = 0;
+                static unsigned int onion_reader_failures = 0;
+                unsigned int &failures =
+                    eta_style ? eta_reader_failures : onion_reader_failures;
+                if (failures++ % 10 == 0) {
+                    if (eta_style) {
+                        shellui_log("[FPS-etaHEN] sample unavailable path=%s status=%d",
+                                    ETA_SYSTEM_TMP_FPS_SAMPLE, sample_status);
+                        shellui_log("[FPS-etaHEN] native fallback unavailable path=%s status=%d",
+                                    ONION_SYSTEM_TMP_FPS_SAMPLE, native_status);
+                    } else {
+                        shellui_log("[FPS-OnionHEN] sample unavailable path=%s status=%d",
+                                    ONION_SYSTEM_TMP_FPS_SAMPLE, sample_status);
+                    }
+                }
+            }
             fps_value = Invoke<MonoObject*>(pui_img, mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Widget"), Get_Property<MonoObject*>(pui_img, "Sce.PlayStation.PUI.UI2", "Scene", Game, "RootWidget"), "FindWidgetByName", mono_string_new(Root_Domain, "id_fps_value"));
             Set_Property(mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label"), fps_value, "Text", mono_string_new(Root_Domain, current_fps.c_str()));
         }
@@ -732,6 +726,7 @@ int main(int argc, char const *argv[]) {
   //KERNEL_DLSYM(native_handle, DecryptRnpsBundle);
   
   // KERNEL_DLSYM(libSceKernelHandle, sceKernelGetSocSensorTemperature);
+  KERNEL_DLSYM(libSceKernelHandle, sceKernelGetCurrentFanDuty);
   //
   //  JIT
   //
@@ -906,7 +901,10 @@ int main(int argc, char const *argv[]) {
   sceKernelGetProsperoSystemSwVersion(&sw);
   is_3xx = (sw.version < 0x4000042);
   is_6xx = (sw.version >= 0x6000000);
-  shellui_log("System Software Version: %s is_3xx: %s", sw.version_str, is_3xx ? "Yes" : "No");
+  uses_old_debug_settings_route = (sw.version >= 0x11000000);
+  shellui_log("System Software Version: %s is_3xx: %s debug_settings_old_route: %s",
+              sw.version_str, is_3xx ? "Yes" : "No",
+              uses_old_debug_settings_route ? "Yes" : "No");
 
 #if 0
   sceLncUtilLaunchApp_dyn = reinterpret_cast<SceLncUtilLaunchAppType>(reinterpret_cast<uintptr_t>(sceSystemServiceLaunchApp) + is_3xx ? 0x1250 : 0x1260));
@@ -1114,14 +1112,6 @@ int main(int argc, char const *argv[]) {
       return -1;
 	}
 
-#if 1
-	read_orig = (ssize_t(*)(int fd, void *buf, size_t count)) DetourFunction((uintptr_t)read, (void*)&read_hook);
-    if (!read_orig) {
-      notify("Failed to detour read func");
-      return -1;
-	}
-#endif
-
     void* createJson_addr =  DetourFunction(Get_Address_of_Method(ReactNativeShellAppReactNativeShellApp_img, "ReactNative.Modules.ShellUI.HomeUI", "OptionMenu", "createJson", 8), (void * )&createJson_hook);
     createJson = (void( * )(MonoObject *, MonoObject * , MonoString * , MonoString * , MonoString * , MonoString * , MonoString * , MonoObject * , bool)) createJson_addr;
     if (!createJson_addr) {
@@ -1156,6 +1146,8 @@ int main(int argc, char const *argv[]) {
       notify("Failed to detour Func Set1");
     }
 
+    Install_Launcher_Icon_Focus_Hook(REACTPUI_img);
+
 #if 1
     CallDecrypt_orig = (void( * )(unsigned char * , int, int, int * , int * )) DetourFunction(Get_Address_of_Method(REACTPUI_img, security_namespace.c_str(), bundle_decryptor.c_str(), decrypt_method.c_str(), 5), (void * )&CallDecrypt);
     if (!CallDecrypt_orig) {
@@ -1180,6 +1172,37 @@ int main(int argc, char const *argv[]) {
       if (!boot_orig_2) {
         notify("failed to detour Func Set4");
       }
+    }
+
+    // kadorna1: 11.00+ uses the React Native DebugSettings route; redirect its
+    // native screen to the legacy host whose manifest resources etaHEN patches.
+    if (uses_old_debug_settings_route) {
+      uint64_t update_navigation_state_addr = Get_Address_of_Method(
+          REACTPUI_img, "ReactNative.Views.UI3.View", "ReactNavigatorManager",
+          "UpdateNavigationState", 1);
+      if (update_navigation_state_addr) {
+        ReactNavigatorManager_UpdateNavigationState_orig =
+            (void (*)(MonoObject*, MonoObject*))DetourFunction(
+                update_navigation_state_addr,
+                (void*)&ReactNavigatorManager_UpdateNavigationState_Hook);
+      }
+      shellui_log("[Toolbox-Route] ReactNavigatorManager.UpdateNavigationState target=%s install=%s",
+                  update_navigation_state_addr ? "found" : "missing",
+                  ReactNavigatorManager_UpdateNavigationState_orig ? "success" : "failed");
+
+      uint64_t debug_settings_get_model_addr = Get_Address_of_Method(
+          ReactNativeShellAppReactNativeShellApp_img,
+          "ReactNative.Modules.ShellUI.Settings", "DebugSettingsModule",
+          "GetModel", 2);
+      if (debug_settings_get_model_addr) {
+        DebugSettings_GetModel_orig =
+            (void (*)(MonoObject*, MonoObject*, MonoObject*))DetourFunction(
+                debug_settings_get_model_addr,
+                (void*)&DebugSettings_GetModel_Hook);
+      }
+      shellui_log("[Toolbox-Route] DebugSettingsModule.GetModel target=%s install=%s",
+                  debug_settings_get_model_addr ? "found" : "missing",
+                  DebugSettings_GetModel_orig ? "success" : "failed");
     }
 
     CaptureScreen_orig_old = (void( * )(MonoObject *, int, long, int, MonoObject * )) DetourFunction(Get_Address_of_Method(capture_menu, capture_namespace.c_str(), capture_controller.c_str(), capture_screen.c_str(), 4), (void * )&CaptureScreen_old);
@@ -1207,6 +1230,9 @@ int main(int argc, char const *argv[]) {
     }
 
     GetManifestResourceStream_Original = (uint64_t( * )(uint64_t, MonoString * ))(DetourFunction(method, (void * ) & GetManifestResourceStream_Hook));
+    shellui_log("[Toolbox-Diag] manifest hook target=%s install=%s",
+                method ? "found" : "missing",
+                GetManifestResourceStream_Original ? "success" : "failed");
     if (!GetManifestResourceStream_Original) {
       notify("Failed to detour Func Set9");
     }

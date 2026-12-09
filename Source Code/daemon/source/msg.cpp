@@ -150,7 +150,13 @@ bool pause_resume_kstuff()
   intptr_t sysentvec = 0;
   intptr_t sysentvec_ps4 = 0;
 
-  switch(kernel_get_fw_version() & 0xffff0000) {
+  const uint32_t firmware = kernel_get_fw_version() & 0xffff0000u;
+  if (firmware >= 0x11000000u) {
+    etaHEN_log("Skipping legacy sysentvec pause: kstuff-ng has no supported pause API for firmware 0x%08x", firmware);
+    return false;
+  }
+
+  switch(firmware) {
   case 0x1000000:
   case 0x1010000:
   case 0x1020000:
@@ -406,13 +412,20 @@ void LoadSettings() {
       ini_parser_get(&parser, "Settings.enable_fan_speed", "0");
     const char* overlay_fps =
       ini_parser_get(&parser, "Settings.overlay_fps", "0");
+    const char* overlay_fps_style =
+      ini_parser_get(&parser, "Settings.overlay_fps_style", "");
 
     etaHEN_log("fan_threshold: %s", fan_threshold);
     etaHEN_log("enable_fan_speed: %s", enable_fan_speed);
     
     global_conf.fan_threshold = fan_threshold ? atoi(fan_threshold) : 77;
     global_conf.enable_fan_speed = enable_fan_speed ? atoi(enable_fan_speed) : 0;
-    global_conf.overlay_fps = overlay_fps ? atoi(overlay_fps) : 0;
+    global_conf.overlay_fps_style = overlay_fps_style && overlay_fps_style[0]
+      ? atoi(overlay_fps_style) : (overlay_fps && atoi(overlay_fps) ? 1 : 0);
+    if (global_conf.overlay_fps_style < 0 || global_conf.overlay_fps_style > 2)
+      global_conf.overlay_fps_style = 0;
+    global_conf.overlay_fps = global_conf.overlay_fps_style != 0;
+    etaHEN_log("FPS style loaded: %d", global_conf.overlay_fps_style);
     global_conf.libhijacker_cheats =
       libhijacker_cheats_str ? atoi(libhijacker_cheats_str) : 0;
     global_conf.PS5Debug = PS5Debug_str ? atoi(PS5Debug_str) : 0;
@@ -853,7 +866,6 @@ bool HookGame(UniquePtr<Hijacker>& hijacker, uint64_t alsr_b) {
 }
 
 int done_appid;
-extern "C" int sceKernelGetCurrentFanDuty(int *unk, int *duty);
 bool set_fan_threshold(int THRESHOLDTEMP) {
 
    if(THRESHOLDTEMP > 100){
@@ -1006,16 +1018,22 @@ bool cmd_enable_toolbox(){
     }
 
     if (!Inject_Toolbox(pid, shellui_elf_start)) {
+      etaHEN_log("[Toolbox] ShellUI injection failed for pid %d", pid);
       pause_resume_kstuff();
       ForceKillProc(pid);
       notify(true, "Failed to inject toolbox");
       return false;
     }
 
+    // kadorna1: record the injection PID and readiness handshake outcome in
+    // etaHEN.log so a missed ShellUI startup marker can be diagnosed remotely.
+    etaHEN_log("[Toolbox] ShellUI injector returned success for pid %d; waiting for readiness", pid);
+
     while (!if_exists("/system_tmp/toolbox_online")) {
       etaHEN_log("waiting for toolbox to start");
       sleep(1);
       if(++wait >= 15){
+        etaHEN_log("[Toolbox] readiness marker timed out after %d seconds for ShellUI pid %d", wait, pid);
         ForceKillProc(pid);
         pause_resume_kstuff();
         notify(true, "Failed to load the etaHEN toolbox");
@@ -1023,6 +1041,7 @@ bool cmd_enable_toolbox(){
       }
     }
     unlink("/system_tmp/toolbox_online");
+    etaHEN_log("[Toolbox] readiness marker received after %d seconds for ShellUI pid %d", wait, pid);
 
     return true;
 }

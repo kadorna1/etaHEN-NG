@@ -47,6 +47,7 @@ extern "C" {
   void * krw_server(void * args);
   int sceKernelGetAppInfo(pid_t pid, app_info_t * info);
   int sceKernelGetProcessName(int pid, char * out);
+  int sceKernelSetProcessName(const char *name);
   int _sceApplicationGetAppId(int pid, uint32_t * appId);
   void * start_j_ftp(void * args);
 
@@ -173,6 +174,7 @@ int main(void) {
     pthread_t ipc_server = 0, cheat_cache = 0;//, j_ftp = 0;
     char tmp_buf[200];
     
+    sceKernelSetProcessName("etaHEN Utility");
     sceNetCtlInit();
     sceUserServiceInitialize(NULL);
     etaHEN_log("util daemon entered");

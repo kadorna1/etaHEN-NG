@@ -3,12 +3,16 @@ name: etaHEN-NG build
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
     branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
+
+env:
+  ETAHEN_NG_VERSION: 2.5C
 
 jobs:
   build:
@@ -21,11 +25,11 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
-      - name: Check out pinned kstuff-ng
+      - name: Check out upstream kstuff-ng v1.04
         uses: actions/checkout@v4
         with:
-          repository: kadorna1/kstuff-ng
-          ref: e6688d05f91952cac663ae968c47f701eb826062
+          repository: EchoStretch/kstuff-ng
+          ref: 81264f45cf0fe1cb920710e143f39dd968db46ea
           path: kstuff-ng
           persist-credentials: false
           submodules: recursive
@@ -69,10 +73,10 @@ jobs:
 
       - name: Verify kstuff-ng source and modules
         run: |
-          test "$(git -C kstuff-ng rev-parse HEAD)" = "e6688d05f91952cac663ae968c47f701eb826062"
+          test "$(git -C kstuff-ng rev-parse HEAD)" = "81264f45cf0fe1cb920710e143f39dd968db46ea"
+          python3 tools/patch_kstuff_ng.py
           grep -q 'write_startup_status("READY"' kstuff-ng/src/main.c
           grep -q 'state, fw_code, (long)getpid()' kstuff-ng/src/main.c
-          grep -q 'FPKG_RESUME_GATE_ALREADY_RESIDENT' kstuff-ng/src/fpkg/fpkg_manager.c
           git -C kstuff-ng submodule status --recursive
           test -f kstuff-ng/module/BearSSL/src/ssl/ssl_engine.c
           test -f kstuff-ng/module/isa-l_crypto/include/isa-l_crypto/aes_xts.h
@@ -164,19 +168,22 @@ jobs:
           cp "Source Code/bin/bootstrapper.elf.lzma" dist/etaHEN-NG-bootstrapper.elf.lzma
           readelf -h dist/etaHEN-NG.elf | grep -q 'ELF64'
           readelf -h dist/etaHEN-NG.elf | grep -q 'Advanced Micro Devices X86-64'
-          (cd dist && sha256sum etaHEN-NG.elf etaHEN-NG-bootstrapper.elf.lzma > SHA256SUMS)
+          cp README.md THIRD_PARTY_NOTICES.md RELEASE_NOTES.md BUILDING-NG.md dist/
           cat > dist/BUILD-INFO.txt <<EOF
-          etaHEN-NG release candidate
-          etaHEN source: $GITHUB_SHA
-          kstuff-ng source: e6688d05f91952cac663ae968c47f701eb826062 (1.01; PID-bound etaHEN startup status handshake)
+          etaHEN-NG $ETAHEN_NG_VERSION
+          Build ref: $GITHUB_REF_NAME
+          etaHEN-NG source commit: $GITHUB_SHA
+          kstuff-ng source: 81264f45cf0fe1cb920710e143f39dd968db46ea (EchoStretch upstream v1.04; etaHEN readiness and firmware security-flag patches)
           PS5 Payload SDK: v0.43
           Primary payload: etaHEN.elf (unpacker entrypoint embedding the compressed bootstrapper)
-          Startup: exact firmware gate; embedded kstuff-ng only; PID-bound READY handshake; 30-second fail-closed timeout
+          Startup: exact firmware gate; embedded kstuff-ng and etaHEN services sent through first-hop elfldr:9021; live-PID READY plus mprotect capability check
           Internal component: etaHEN-NG-bootstrapper.elf.lzma
           Build target: PS5 13.60 SDK headers; runtime offsets are firmware-selected
           kstuff FPKG policy: standard upstream default, 14.x optional profiles disabled
-          Hardware validation: not performed by CI
+          Build validation: GitHub Actions
+          Hardware validation: this 2.5C build has not been validated on console hardware
           EOF
+          (cd dist && sha256sum etaHEN-NG.elf etaHEN-NG-bootstrapper.elf.lzma README.md THIRD_PARTY_NOTICES.md RELEASE_NOTES.md BUILDING-NG.md BUILD-INFO.txt > SHA256SUMS)
 
       - name: Save release artifacts
         uses: actions/upload-artifact@v4
@@ -187,11 +194,15 @@ jobs:
             dist/etaHEN-NG-bootstrapper.elf.lzma
             dist/SHA256SUMS
             dist/BUILD-INFO.txt
+            dist/README.md
+            dist/THIRD_PARTY_NOTICES.md
+            dist/RELEASE_NOTES.md
+            dist/BUILDING-NG.md
           if-no-files-found: error
           retention-days: 30
 
   publish:
-    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')
+    if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -212,29 +223,14 @@ jobs:
       - name: Verify release artifacts
         run: cd dist && sha256sum --check SHA256SUMS
 
-      - name: Publish experimental release
+      - name: Create stable GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v2.5B-NG2
         run: |
-          cat > dist/RELEASE-NOTES.md <<'EOF'
-          ## etaHEN-NG 2.5B-NG2 (experimental)
-
-          - Bundles kstuff-ng 1.01 from the pinned kadorna1/kstuff-ng revision e6688d05f91952cac663ae968c47f701eb826062.
-          - Verifies the exact etaHEN firmware profile before kernel-facing startup work. The 66-code allowlist is checked in CI against all five userland offset lookup functions.
-          - On firmware 3.00 and newer, the bootstrapper loads only its embedded kstuff-ng; it ignores external kstuff overrides and legacy no_kstuff markers.
-          - Waits for a READY status written only after kstuff core initialization succeeds. Each status record includes the spawned kstuff PID and firmware code; stale records from previous processes are ignored.
-          - Stops before launching etaHEN services if kstuff reports an error, exits, reports a different firmware, or fails to become ready within 30 seconds. An already-active kstuff instance is a hard conflict; do not preload another kstuff payload.
-          - Optional FPKG/resume setup failures disable optional FPKG support for the session but do not prevent independent kstuff core initialization.
-          - The bundled kstuff-ng kernel-offset dispatcher contains 72 firmware tables spanning 1.00 through 14.23. This does not imply full etaHEN userland or feature support on every firmware in that range.
-          - The upstream kstuff-ng standard build keeps its optional 14.x FPKG profiles disabled; the standard FPKG policy stops at 13.60. This release does not enable the optional 14.x FPKG path.
-          - etaHEN's libhijacker userland offsets cover the published 11.00, 11.20, 11.60, 12.00, 12.02, 12.20, 12.40, 12.60, 12.70, 13.00, 13.20, 13.40, 13.42 and 13.60 profiles.
-          - SELF decryption pager-table mappings cover 10.20 through 13.60, including the 12.xx and 13.xx profiles. 11.40's pager mapping is known, but 11.40 is not enabled as a complete etaHEN profile because the source-backed Relapse profile set excludes it.
-          - etaHEN userland support above 13.60 is not claimed. The presence of newer kstuff tables alone is not sufficient to establish that support.
-          - This release has not been validated on console hardware. Treat it as experimental and do not load it alongside another active kstuff payload.
-          EOF
-          gh release create "$TAG" dist/etaHEN-NG.elf dist/etaHEN-NG-bootstrapper.elf.lzma dist/SHA256SUMS dist/BUILD-INFO.txt \
+          TAG="$GITHUB_REF_NAME"
+          VERSION="${TAG#v}"
+          gh release create "$TAG" dist/etaHEN-NG.elf dist/etaHEN-NG-bootstrapper.elf.lzma dist/SHA256SUMS dist/BUILD-INFO.txt dist/README.md dist/THIRD_PARTY_NOTICES.md dist/RELEASE_NOTES.md dist/BUILDING-NG.md \
             --target "$GITHUB_SHA" \
-            --title "etaHEN-NG 2.5B-NG2" \
-            --notes-file dist/RELEASE-NOTES.md \
-            --prerelease
+            --title "etaHEN-NG $VERSION" \
+            --notes-file dist/RELEASE_NOTES.md \
+            --latest

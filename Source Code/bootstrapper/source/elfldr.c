@@ -15,6 +15,7 @@ along with this program; see the file COPYING. If not, see
 <http://www.gnu.org/licenses/>.  */
 
 #include <elf.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <signal.h>
@@ -38,10 +39,13 @@ along with this program; see the file COPYING. If not, see
 
 #include <ps5/kernel.h>
 #include <ps5/mdbg.h>
+#include <ps5/klog.h>
 
 #include "elfldr.h"
 #include "pt.h"
 
+// Use the SDK kernel_proc_* helpers for target memory. They fall back to
+// kernel-assisted access when mdbg cannot write to the spawned process.
 
 #ifndef IPV6_2292PKTOPTIONS
 #define IPV6_2292PKTOPTIONS 25
@@ -159,8 +163,8 @@ pt_reload(elfldr_ctx_t *ctx, Elf64_Phdr *phdr) {
 
   // Resore data
   else {
-    if(mdbg_copyin(ctx->pid, data, addr, memsz)) {
-      perror("mdbg_copyin");
+    if(kernel_proc_copyin(ctx->pid, data, addr, memsz)) {
+      perror("kernel_proc_copyin");
       error = -1;
     }
     pt_munmap(ctx->pid, addr, memsz);
@@ -261,8 +265,8 @@ elfldr_load(pid_t pid, uint8_t *elf) {
     }
   }
 
-  if(mdbg_copyin(ctx.pid, ctx.base_mirror, ctx.base_addr, ctx.base_size)) {
-    perror("mdbg_copyin");
+  if(kernel_proc_copyin(ctx.pid, ctx.base_mirror, ctx.base_addr, ctx.base_size)) {
+    perror("kernel_proc_copyin");
     error = 1;
   }
 
@@ -321,12 +325,12 @@ elfldr_payload_args(pid_t pid) {
     return 0;
   }
 
-  mdbg_setint(pid, buf+0x00, 20);
-  mdbg_setint(pid, buf+0x04, IPPROTO_IPV6);
-  mdbg_setint(pid, buf+0x08, IPV6_TCLASS);
-  mdbg_setint(pid, buf+0x0c, 0);
-  mdbg_setint(pid, buf+0x10, 0);
-  mdbg_setint(pid, buf+0x14, 0);
+  kernel_proc_setint(pid, buf+0x00, 20);
+  kernel_proc_setint(pid, buf+0x04, IPPROTO_IPV6);
+  kernel_proc_setint(pid, buf+0x08, IPV6_TCLASS);
+  kernel_proc_setint(pid, buf+0x0c, 0);
+  kernel_proc_setint(pid, buf+0x10, 0);
+  kernel_proc_setint(pid, buf+0x14, 0);
   if(pt_setsockopt(pid, master_sock, IPPROTO_IPV6, IPV6_2292PKTOPTIONS, buf, 24)) {
     pt_perror(pid, "pt_setsockopt");
     return 0;
@@ -337,11 +341,11 @@ elfldr_payload_args(pid_t pid) {
     return 0;
   }
 
-  mdbg_setint(pid, buf+0x00, 0);
-  mdbg_setint(pid, buf+0x04, 0);
-  mdbg_setint(pid, buf+0x08, 0);
-  mdbg_setint(pid, buf+0x0c, 0);
-  mdbg_setint(pid, buf+0x10, 0);
+  kernel_proc_setint(pid, buf+0x00, 0);
+  kernel_proc_setint(pid, buf+0x04, 0);
+  kernel_proc_setint(pid, buf+0x08, 0);
+  kernel_proc_setint(pid, buf+0x0c, 0);
+  kernel_proc_setint(pid, buf+0x10, 0);
   if(pt_setsockopt(pid, victim_sock, IPPROTO_IPV6, IPV6_PKTINFO, buf, 20)) {
     pt_perror(pid, "pt_setsockopt");
     return 0;
@@ -368,21 +372,21 @@ elfldr_payload_args(pid_t pid) {
   // sys_dynlib_dlsym is invoked at <sceKernelDlsym+4>: e8 xx xx xx xx ; call rel32
   intptr_t dlsym = pt_resolve(pid, "LwG8g3niqwA") + 4;
   int32_t  rel32 = 0;
-  mdbg_copyout(pid, dlsym+1, &rel32, sizeof(rel32));
+  kernel_proc_copyout(pid, dlsym+1, &rel32, sizeof(rel32));
   dlsym += rel32;
   dlsym += 5; // length of the call instruction
 
-  mdbg_setlong(pid, args + 0x00, dlsym);
-  mdbg_setlong(pid, args + 0x08, rwpipe);
-  mdbg_setlong(pid, args + 0x10, rwpair);
-  mdbg_setlong(pid, args + 0x18, kpipe_addr);
-  mdbg_setlong(pid, args + 0x20, KERNEL_ADDRESS_DATA_BASE);
-  mdbg_setlong(pid, args + 0x28, payloadout);
-  mdbg_setint(pid, rwpipe + 0, pipe0);
-  mdbg_setint(pid, rwpipe + 4, pipe1);
-  mdbg_setint(pid, rwpair + 0, master_sock);
-  mdbg_setint(pid, rwpair + 4, victim_sock);
-  mdbg_setint(pid, payloadout, 0);
+  kernel_proc_setlong(pid, args + 0x00, dlsym);
+  kernel_proc_setlong(pid, args + 0x08, rwpipe);
+  kernel_proc_setlong(pid, args + 0x10, rwpair);
+  kernel_proc_setlong(pid, args + 0x18, kpipe_addr);
+  kernel_proc_setlong(pid, args + 0x20, KERNEL_ADDRESS_DATA_BASE);
+  kernel_proc_setlong(pid, args + 0x28, payloadout);
+  kernel_proc_setint(pid, rwpipe + 0, pipe0);
+  kernel_proc_setint(pid, rwpipe + 4, pipe1);
+  kernel_proc_setint(pid, rwpair + 0, master_sock);
+  kernel_proc_setint(pid, rwpair + 4, victim_sock);
+  kernel_proc_setint(pid, payloadout, 0);
 
   return args;
 }
@@ -419,7 +423,6 @@ elfldr_raise_privileges(pid_t pid) {
  **/
 static int
 elfldr_prepare_exec(pid_t pid, uint8_t *elf) {
-  uint8_t call_rax[] = {0xff, 0xd0};
   intptr_t entry;
   intptr_t args;
   struct reg r;
@@ -439,12 +442,14 @@ elfldr_prepare_exec(pid_t pid, uint8_t *elf) {
     return -1;
   }
 
-  if(mdbg_copyin(pid, call_rax, r.r_rip, sizeof(call_rax))) {
-    perror("mdbg_copyin");
+  /* Return into the loaded ELF without patching the target's code page. */
+  if(kernel_proc_setlong(pid, r.r_rsp - 8, r.r_rip)) {
+    perror("kernel_proc_setlong");
     return -1;
   }
 
-  r.r_rax = entry;
+  r.r_rsp -= 8;
+  r.r_rip = entry;
   r.r_rdi = args;
 
   if(pt_setregs(pid, &r)) {
@@ -468,20 +473,20 @@ elfldr_set_heap_size(pid_t pid, ssize_t size) {
     return -1;
   }
 
-  if(mdbg_copyout(pid, sceProcParam+56, &sceLibcParam,
+  if(kernel_proc_copyout(pid, sceProcParam+56, &sceLibcParam,
 		  sizeof(sceLibcParam))) {
-    perror("mdbg_copyout");
+    perror("kernel_proc_copyout");
     return -1;
   }
 
-  if(mdbg_copyout(pid, sceLibcParam+16, &sceLibcHeapSize,
+  if(kernel_proc_copyout(pid, sceLibcParam+16, &sceLibcHeapSize,
 		  sizeof(sceLibcHeapSize))) {
-    perror("mdbg_copyout");
+    perror("kernel_proc_copyout");
     return -1;
   }
 
-  if(mdbg_setlong(pid, sceLibcHeapSize, size)) {
-    perror("mdbg_setlong");
+  if(kernel_proc_setlong(pid, sceLibcHeapSize, size)) {
+    perror("kernel_proc_setlong");
     return -1;
   }
 
@@ -489,13 +494,13 @@ elfldr_set_heap_size(pid_t pid, ssize_t size) {
     return 0;
   }
 
-  if(mdbg_copyout(pid, sceLibcParam+72, &Need_sceLibc,
+  if(kernel_proc_copyout(pid, sceLibcParam+72, &Need_sceLibc,
 		  sizeof(Need_sceLibc))) {
-    perror("mdbg_copyout");
+    perror("kernel_proc_copyout");
     return -1;
   }
 
-  return mdbg_setlong(pid, sceLibcParam+32, Need_sceLibc);
+  return kernel_proc_setlong(pid, sceLibcParam+32, Need_sceLibc);
 }
 
 
@@ -514,8 +519,8 @@ elfldr_set_cwd(pid_t pid, const char* cwd) {
     return -1;
   }
 
-  if(mdbg_copyin(pid, cwd, buf, strlen(cwd)+1)) {
-    puts("mdbg_copyin() failed");
+  if(kernel_proc_copyin(pid, cwd, buf, strlen(cwd)+1)) {
+    puts("kernel_proc_copyin() failed");
     err = -1;
   }
   else if (pt_syscall(pid, SYS_chdir, buf) < 0) {
@@ -564,15 +569,15 @@ elfldr_set_environ(pid_t pid, char** envp) {
     size_t len = strlen(envp[i]) + 1;
 
     // copy string
-    if(mdbg_copyin(pid, envp[i], pos, len)) {
-      perror("mdbg_copyin");
+    if(kernel_proc_copyin(pid, envp[i], pos, len)) {
+      perror("kernel_proc_copyin");
       pt_munmap(pid, envp_addr, size);
       return -1;
     }
 
     // copy pointer to string 
-    if(mdbg_setlong(pid, envp_addr + (i*8), pos)) {
-      perror("mdbg_setlong");
+    if(kernel_proc_setlong(pid, envp_addr + (i*8), pos)) {
+      perror("kernel_proc_setlong");
       pt_munmap(pid, envp_addr, size);
       return -1;
     }
@@ -580,8 +585,8 @@ elfldr_set_environ(pid_t pid, char** envp) {
   }
 
   // null-terminate envp_addr
-  if(mdbg_setlong(pid, envp_addr + (n*8), 0)) {
-      perror("mdbg_setlong");
+  if(kernel_proc_setlong(pid, envp_addr + (n*8), 0)) {
+      perror("kernel_proc_setlong");
       pt_munmap(pid, envp_addr, size);
       return -1;
   }
@@ -593,8 +598,8 @@ elfldr_set_environ(pid_t pid, char** envp) {
     return -1;
   }
 
-  if(mdbg_setlong(pid, environ_addr, envp_addr)) {
-    perror("mdbg_setlong");
+  if(kernel_proc_setlong(pid, environ_addr, envp_addr)) {
+    perror("kernel_proc_setlong");
     pt_munmap(pid, envp_addr, size);
     return -1;
   }
@@ -613,7 +618,7 @@ elfldr_set_procname(pid_t pid, const char* name) {
     return -1;
   }
 
-  mdbg_copyin(pid, name, buf, strlen(name)+1);
+  kernel_proc_copyin(pid, name, buf, strlen(name)+1);
   pt_syscall(pid, SYS_thr_set_name, -1, buf);
   pt_msync(pid, buf, PAGE_SIZE, MS_SYNC);
   pt_munmap(pid, buf, PAGE_SIZE);
@@ -654,28 +659,39 @@ elfldr_exec(pid_t pid, uint8_t* elf) {
   uint8_t privcaps[16] = {0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,
                           0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff};
   uint8_t orgcaps[16];
+  int rc;
 
-  if(kernel_get_ucred_caps(pid, orgcaps)) {
+  if((rc = kernel_get_ucred_caps(pid, orgcaps))) {
     puts("kernel_get_ucred_caps failed");
+    klog_printf("elfldr_exec: kernel_get_ucred_caps failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
     return -1;
   }
-  if(kernel_set_ucred_caps(pid, privcaps)) {
+  if((rc = kernel_set_ucred_caps(pid, privcaps))) {
     puts("kernel_set_ucred_caps failed");
+    klog_printf("elfldr_exec: kernel_set_ucred_caps(privileged) failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
     return -1;
   }
 
-  if(elfldr_prepare_exec(pid, elf)) {
+  if((rc = elfldr_prepare_exec(pid, elf))) {
     puts("elfldr_prepare_exec failed");
+    klog_printf("elfldr_exec: elfldr_prepare_exec failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
     return -1;
   }
 
-  if(kernel_set_ucred_caps(pid, orgcaps)) {
+  if((rc = kernel_set_ucred_caps(pid, orgcaps))) {
     puts("kernel_set_ucred_caps failed");
+    klog_printf("elfldr_exec: kernel_set_ucred_caps(restore) failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
     return -1;
   }
 
-  if(pt_detach(pid, 0)) {
+  if((rc = pt_detach(pid, 0))) {
     perror("pt_detach");
+    klog_printf("elfldr_exec: pt_detach failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
     return -1;
   }
 
@@ -692,69 +708,173 @@ elfldr_spawn(const char* cwd, int stdio, uint8_t* elf, const char* name) {
   intptr_t brkpoint;
   uint8_t orginstr;
   pid_t pid = -1;
+  pid_t waited;
+  int rc;
+  int wait_status = 0;
   char* argv[] = { (char*)"Spawner", NULL };
 
-  if(sceKernelSpawn(&pid, 1, SceSpZeroConf, 0, argv)) {
+  if((rc = sceKernelSpawn(&pid, 1, SceSpZeroConf, 0, argv))) {
     perror("sceKernelSpawn");
+    klog_printf("elfldr_spawn: sceKernelSpawn failed (rc=%d errno=%d)\n", rc, errno);
     return -1;
   }
 
-  elfldr_raise_privileges(pid);
+  // sceKernelSpawn's debug flag leaves the process launchable but does not
+  // guarantee ptrace is attached. Attach before planting int3 so SIGTRAP is
+  // reported as a debugger stop instead of terminating SceSpZeroConf.
+  if((rc = pt_attach(pid))) {
+    klog_printf("elfldr_spawn: ptrace attach failed before breakpoint (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
+    kill(pid, SIGKILL);
+    return -1;
+  }
+  klog_printf("elfldr_spawn: ptrace attached to child (pid=%d)\n", pid);
 
-  // The proc is now in the STOP state, with the instruction pointer pointing
-  // at the libkernel entry. Let the kernel assign process parameters accessed
-  // via sceKernelGetProcParam()
-  if(pt_syscall(pid, 599)) {
-    puts("sys_dynlib_process_needed_and_relocate failed");
+  if((rc = elfldr_raise_privileges(pid))) {
+    klog_printf("elfldr_spawn: elfldr_raise_privileges failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
+  }
+
+  // At the initial spawn stop, only eboot.bin is registered in the process's
+  // dynlib list. Let libkernel run its normal startup and relocation path, then
+  // stop just before eboot's main entry so the ELF can be injected safely.
+  if(!(brkpoint=kernel_dynlib_entry_addr(pid, 0))) {
+    klog_printf("elfldr_spawn: eboot entry lookup failed before relocation (pid=%d errno=%d)\n",
+                pid, errno);
+    pt_detach(pid, SIGKILL);
+    return -1;
+  }
+  /* OnionHEN/elfldr uses a different eboot main offset from firmware 14.00. */
+  brkpoint += kernel_get_fw_version() < 0x14000000 ? 58 : 63;
+  // The entry page is executable-only at startup; allow the temporary trap.
+  if((rc = kernel_mprotect(pid, brkpoint, PAGE_SIZE,
+                           PROT_READ | PROT_WRITE | PROT_EXEC))) {
+    klog_printf("elfldr_spawn: make pre-main breakpoint page writable failed (pid=%d addr=%p rc=%d errno=%d)\n",
+                pid, (void*)brkpoint, rc, errno);
+    pt_detach(pid, SIGKILL);
+    return -1;
+  }
+
+  if((rc = kernel_proc_copyout(pid, brkpoint, &orginstr, sizeof(orginstr)))) {
+    perror("kernel_proc_copyout");
+    klog_printf("elfldr_spawn: pre-main breakpoint read failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
+    pt_detach(pid, SIGKILL);
+    return -1;
+  }
+  if((rc = kernel_proc_copyin(pid, &int3instr, brkpoint, sizeof(int3instr)))) {
+    perror("kernel_proc_copyin");
+    klog_printf("elfldr_spawn: pre-main breakpoint write failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
+    pt_detach(pid, SIGKILL);
+    return -1;
+  }
+
+  // Continue through any launch/attach stops until our exact breakpoint is
+  // reached. PT_ATTACH and sceKernelSpawn can each produce SIGSTOP; neither
+  // means libkernel startup has completed.
+  if((rc = pt_continue(pid, 0))) {
+    perror("pt_continue");
+    klog_printf("elfldr_spawn: continue through libkernel startup failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
+    pt_detach(pid, SIGKILL);
+    return -1;
+  }
+  for(;;) {
+    struct reg regs;
+    int stop_signal;
+
+    waited = waitpid(pid, &wait_status, 0);
+    if(waited == -1) {
+      perror("waitpid");
+      klog_printf("elfldr_spawn: wait at pre-main breakpoint failed (pid=%d errno=%d)\n",
+                  pid, errno);
+      pt_detach(pid, SIGKILL);
+      return -1;
+    }
+    if(!WIFSTOPPED(wait_status)) {
+      klog_printf("elfldr_spawn: child exited before main (pid=%d waited=%d status=0x%x exited=%d exit_status=%d signaled=%d signal=%d)\n",
+                  pid, waited, wait_status, WIFEXITED(wait_status),
+                  WIFEXITED(wait_status) ? WEXITSTATUS(wait_status) : -1,
+                  WIFSIGNALED(wait_status),
+                  WIFSIGNALED(wait_status) ? WTERMSIG(wait_status) : -1);
+      pt_detach(pid, SIGKILL);
+      return -1;
+    }
+
+    stop_signal = WSTOPSIG(wait_status);
+    if(stop_signal == SIGTRAP) {
+      if(pt_getregs(pid, &regs)) {
+        klog_printf("elfldr_spawn: read registers at SIGTRAP failed (pid=%d errno=%d)\n",
+                    pid, errno);
+        pt_detach(pid, SIGKILL);
+        return -1;
+      }
+      if(regs.r_rip == brkpoint + 1) {
+        break;
+      }
+      klog_printf("elfldr_spawn: ignoring unrelated SIGTRAP (pid=%d rip=%p expected=%p)\n",
+                  pid, (void*)regs.r_rip, (void*)(brkpoint + 1));
+    } else {
+      klog_printf("elfldr_spawn: continuing through startup stop (pid=%d signal=%d)\n",
+                  pid, stop_signal);
+    }
+
+    // Suppress SIGSTOP from spawn/attach. Forward other signals so normal
+    // process startup keeps its expected signal semantics.
+    if((rc = pt_continue(pid, stop_signal == SIGSTOP ? 0 : stop_signal))) {
+      klog_printf("elfldr_spawn: continue after startup stop failed (pid=%d signal=%d rc=%d errno=%d)\n",
+                  pid, stop_signal, rc, errno);
+      pt_detach(pid, SIGKILL);
+      return -1;
+    }
+  }
+  klog_printf("elfldr_spawn: child hit pre-main breakpoint (pid=%d status=0x%x signal=%d)\n",
+              pid, wait_status, WSTOPSIG(wait_status));
+  if((rc = kernel_proc_copyin(pid, &orginstr, brkpoint, sizeof(orginstr)))) {
+    perror("kernel_proc_copyin");
+    klog_printf("elfldr_spawn: pre-main breakpoint restore failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
+    pt_detach(pid, SIGKILL);
+    return -1;
+  }
+
+  if(!pt_resolve(pid, "HoLVWNanBBc")) {
+    klog_printf("elfldr_spawn: libkernel syscall stub unavailable after startup (pid=%d errno=%d)\n",
+                pid, errno);
     pt_detach(pid, SIGKILL);
     return -1;
   }
 
   // Allow libc to allocate arbitrary amount of memory.
-  elfldr_set_heap_size(pid, -1);
-
-  //Insert a breakpoint at the eboot entry.
-  if(!(brkpoint=kernel_dynlib_entry_addr(pid, 0))) {
-    puts("kernel_dynlib_entry_addr failed");
-    pt_detach(pid, SIGKILL);
-    return -1;
-  }
-  brkpoint += 58;// offset to invocation of main()
-  if(mdbg_copyout(pid, brkpoint, &orginstr, sizeof(orginstr))) {
-    perror("mdbg_copyout");
-    pt_detach(pid, SIGKILL);
-    return -1;
-  }
-  if(mdbg_copyin(pid, &int3instr, brkpoint, sizeof(int3instr))) {
-    perror("mdbg_copyin");
-    pt_detach(pid, SIGKILL);
-    return -1;
-  }
-
-  // Continue execution until we hit the breakpoint, then remove it.
-  if(pt_continue(pid, SIGCONT)) {
-    perror("pt_continue");
-    pt_detach(pid, SIGKILL);
-    return -1;
-  }
-  if(waitpid(pid, 0, 0) == -1) {
-    perror("waitpid");
-    pt_detach(pid, SIGKILL);
-    return -1;
-  }
-  if(mdbg_copyin(pid, &orginstr, brkpoint, sizeof(orginstr))) {
-    perror("mdbg_copyin");
-    pt_detach(pid, SIGKILL);
-    return -1;
+  if((rc = elfldr_set_heap_size(pid, -1))) {
+    klog_printf("elfldr_spawn: elfldr_set_heap_size failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
   }
 
 
-  elfldr_set_procname(pid, name);
-  elfldr_set_cwd(pid, "/");
-  elfldr_set_stdio(pid, stdio);
+  if((rc = elfldr_set_procname(pid, name))) {
+    klog_printf("elfldr_spawn: elfldr_set_procname failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
+  }
+  /* All current etaHEN callers request "/". OnionHEN's loader skips this
+   * remote syscall, and it is the first failing operation in the 13.60 log.
+   * Preserve support for explicit non-root working directories. */
+  if(cwd && cwd[0] && strcmp(cwd, "/") != 0) {
+    if((rc = elfldr_set_cwd(pid, cwd))) {
+      klog_printf("elfldr_spawn: elfldr_set_cwd failed (pid=%d rc=%d errno=%d)\n",
+                  pid, rc, errno);
+    }
+  }
+  if((rc = elfldr_set_stdio(pid, stdio))) {
+    klog_printf("elfldr_spawn: elfldr_set_stdio failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
+  }
 
   // Execute the ELF
-  if(elfldr_exec(pid, elf)) {
+  if((rc = elfldr_exec(pid, elf))) {
+    klog_printf("elfldr_spawn: elfldr_exec failed (pid=%d rc=%d errno=%d)\n",
+                pid, rc, errno);
     kill(pid, SIGKILL);
     return -1;
   }

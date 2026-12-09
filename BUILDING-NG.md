@@ -1,22 +1,21 @@
 # etaHEN-NG release build and firmware support
 
-## Current release candidate
+## Current build baseline
 
-The next experimental release is **etaHEN-NG 2.5B-NG2**. It builds the
-primary PS5 payload, `etaHEN-NG.elf`, through the unpacker target and bundles
-kstuff-ng 1.01 from:
+This working port builds the primary PS5 payload, `etaHEN-NG.elf`, through the
+unpacker target and bundles upstream kstuff-ng v1.04 from:
 
-- Repository: https://github.com/kadorna1/kstuff-ng
-- Pinned commit: `e6688d05f91952cac663ae968c47f701eb826062`
+- Repository: https://github.com/EchoStretch/kstuff-ng
+- Pinned commit: `81264f45cf0fe1cb920710e143f39dd968db46ea`
 - PS5 Payload SDK: v0.43 (SHA-256 verified)
 
-The release remains experimental until tested on physical PS5 hardware.
-The previous `v2.5B-NG1` release is superseded: it lacks the PID-bound
-readiness handshake and should not be used for further testing.
-
-The NG2 launcher source includes the firmware gate and readiness protocol;
-the bundled kstuff source is pinned independently in the workflow. The
-release workflow runs the firmware consistency checker before compiling.
+The 2.5C release is published as stable after its tagged GitHub Actions build
+passes. Previous hardware validation covered startup, the Toolbox, both FPS
+styles, game launch, and Rest Mode. The new 2.5C temperature and fan-duty
+toggles still need a console check. The workflow applies
+`tools/patch_kstuff_ng.py` to the clean upstream checkout to add etaHEN's
+startup readiness protocol and firmware-specific security-flag copy path,
+then runs firmware consistency checks before compiling.
 
 ## Firmware detection and offset selection
 
@@ -50,10 +49,11 @@ support.
 
 ## Bundled kstuff-ng startup sequence
 
-On firmware 3.00 and newer, the bootstrapper always uses its embedded
-kstuff-ng ELF. It does not load `/data/etaHEN/kstuff.elf`, and legacy
+On firmware 3.00 and newer, the bootstrapper sends its embedded kstuff-ng ELF
+to the already-running first-hop elfldr at `127.0.0.1:9021`, following
+OnionHEN's loading path. It does not load `/data/etaHEN/kstuff.elf`, and legacy
 `no_kstuff` marker files are ignored. Do not load an independent kstuff
-payload before etaHEN-NG; an existing kstuff instance is treated as a hard
+payload before etaHEN-NG; an active kstuff capability is treated as a hard
 conflict and etaHEN services are not started.
 
 kstuff-ng performs its own R0GDB firmware detection and dispatches the
@@ -63,12 +63,25 @@ to `/data/etaHEN/kstuff.status`:
 
 `READY <firmware-code> <process-id>`
 
-The bootstrapper accepts that record only when the PID matches the child it
-just spawned and the firmware code matches its own detection. Old status
-records from earlier payload processes cannot satisfy the handshake. The
-bootstrapper waits up to 30 seconds; an explicit error, process exit,
-firmware mismatch, status-file failure or timeout stops startup before the
-utility and main etaHEN services are launched.
+Before loading, the bootstrapper removes the old status file. It accepts a new
+`READY` record only when its PID is still live, the firmware code matches
+etaHEN's detection, and OnionHEN's `mprotect` capability probe succeeds. Old
+status records cannot satisfy the handshake. The bootstrapper waits up to 30
+seconds; an explicit error, firmware mismatch, failed capability probe,
+status-file failure or timeout stops startup before the utility and main
+etaHEN services are launched.
+
+After kstuff readiness is confirmed, the bootstrapper also sends the embedded
+etaHEN Utility and etaHEN Daemon ELFs through the same first-hop elfldr
+listener. Each service sets a discoverable process name at entry, and the
+bootstrapper waits for each process before continuing. This avoids the local
+`sceKernelSpawn`/ptrace preparation path that failed for Utility on the 13.60
+test console. The Utility ELF is still written to `/data/etaHEN/daemons/util.elf`
+for the daemon's restart path.
+
+The kstuff-ng build patch uses `kernel_copyin` for security-flag writes below
+firmware 7.00 and `kernel_iommu_copyin` from 7.00 onward. Firmware 13.60 uses
+the latter path.
 
 Optional FPKG/resume setup failures disable the optional FPKG feature for that
 session without preventing the independent kstuff core from initializing. A
@@ -77,7 +90,7 @@ below 3.00 continues through the existing Byepervisor path.
 
 ## kstuff-ng firmware coverage
 
-The pinned kstuff-ng revision contains **72 firmware offset dispatch cases**
+The pinned upstream kstuff-ng revision contains **72 firmware offset dispatch cases**
 spanning 1.00 through 14.23. This describes kstuff's kernel offset dispatcher;
 it does not imply that etaHEN's userland, all optional features, or the
 complete etaHEN release supports every firmware in that range.
@@ -115,12 +128,15 @@ checks that:
 4. etaHEN and kstuff use the same readiness-status path.
 5. The status writer emits a newline-terminated firmware/PID record and the
    bootstrapper validates the child PID before accepting READY.
+6. kstuff, Utility, and the main daemon all launch through the first-hop
+   elfldr; the bootstrapper waits for each etaHEN service process by name.
 
 The release pipeline also checksum-verifies the PS5 Payload SDK, the pinned
 PS5Debug and app-dumper payloads, then validates the final x86-64 ELF and its
-SHA-256 manifest. On a push to main with `[release]` in the commit message,
-it publishes the experimental `v2.5B-NG2` GitHub prerelease.
+SHA-256 manifest. Pushing a `v*` tag after merging to `main` runs the same
+build and publishes a stable GitHub release with the binary, checksums, build
+information, README, build notes, release notes, and third-party notices.
 
-CI success confirms compilation and packaging only. **No physical PS5
-hardware validation has been performed for the NG2 startup changes.** Test
-with a recovery path and do not preload another kstuff build.
+CI success confirms compilation and packaging only. It does not validate
+console behavior for changes in the tagged build. Do not preload another
+kstuff build.

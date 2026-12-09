@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <system_settings version="1.0" plugin="debug_settings_plugin">
 
-  <!-- ★etaHEN Toolbox -->
-  <setting_list id="id_debug_settings" title="★etaHEN Toolbox" initial_focus_to="id_game_package_installer">
+  <!-- ★ etaHEN-NG Toolbox -->
+  <setting_list id="id_debug_settings" title="★ etaHEN-NG Toolbox" initial_focus_to="id_game_package_installer">
     <!-- PKG Installer -->
     <link id="id_game_package_installer" title="Package Installer" file="PkgInstaller/data/pkginstaller.xml"/>
 
@@ -32,10 +32,18 @@
              <list_item id="id_overlay_pos_2" title="Top Right" value="1"/>
              <list_item id="id_overlay_pos_3" title="Bottom Left" value="2"/>
              <list_item id="id_overlay_pos_4" title="Bottom Right" value="3"/>
+             <list_item id="id_overlay_pos_5" title="Top Center" value="4"/>
            </list>
-           <toggle_switch id="id_overlay_fps" title="*Experimental* PS4 FPS Section" description="Toggle the FPS Section from the game overlay NOTE: not for regular use yet" value="0"/> 
+           <list id="id_overlay_fps_style" title="FPS Counter Style" second_title="etaHEN: stacked sensors. OnionHEN: translucent horizontal bar. PS5-native FPS uses the native sampler.">
+             <list_item id="id_overlay_fps_style_off" title="Off" value="0"/>
+             <list_item id="id_overlay_fps_style_etahen" title="etaHEN" value="1"/>
+             <list_item id="id_overlay_fps_style_onionhen" title="OnionHEN" value="2"/>
+           </list>
            <toggle_switch id="id_overlay_gpu" title="GPU Section" description="Toggle the GPU Section from the game overlay" value="0"/>
            <toggle_switch id="id_overlay_cpu" title="CPU Section" description="Toggle the CPU Section from the game overlay" value="0"/>
+           <toggle_switch id="id_overlay_cpu_temp" title="CPU Temperature" description="Show CPU temperature in the game overlay" value="1"/>
+           <toggle_switch id="id_overlay_gpu_temp" title="GPU Temperature" description="Show GPU temperature in the game overlay" value="1"/>
+           <toggle_switch id="id_overlay_fan_speed" title="Fan Speed" description="Show fan duty percentage in the game overlay (not RPM)" value="0"/>
            <toggle_switch id="id_all_cpu_usage" title="Show ALL CPU Core Usage" description="Toggle the advanced CPU usage from the game overlay" value="0"/>
            <toggle_switch id="id_overlay_ram" title="RAM Section" description="Toggle the RAM Section from the game overlay" value="0"/>
            <toggle_switch id="id_overlay_ip" title="IP Address Section" description="Toggle the IP Section from the game overlay" value="0"/>
@@ -45,18 +53,15 @@
           <!-- Kstuff menu -->
         <setting_list id="id_kstuff_opts" title="Kstuff Menu" initial_focus_to="id_pause_kstuff">
 
-            <list id="id_pause_kstuff" title="Pause Kstuff" second_title="Pausing kstuff will greatly improve overrall system performance but FPKGs will NOT work" confirm="PS4 FPKGs, PS5 FGs and any FPKG Homebrew apps will NOT work once paused depending on the option selected" confirm_phrase="OK, Cancel" >
+            <list id="id_pause_kstuff" title="Pause Kstuff" second_title="Legacy sysentvec pause is unavailable with kstuff-ng on FW 11.00+" confirm="PS4 FPKGs, PS5 FGs and any FPKG Homebrew apps will NOT work once paused depending on the option selected" confirm_phrase="OK, Cancel" >
               <list_item id="id_pause_kstuff_1" title="Not Paused" value="0"/>
               <list_item id="id_pause_kstuff_2" title="PS5 sysentvec Only" value="1"/>
               <list_item id="id_pause_kstuff_3" title="PS4 sysentvec Only" value="2"/>
               <list_item id="id_pause_kstuff_4" title="Pause Both PS5 and PS4 sysentvecs" value="3"/>
             </list>
-            <toggle_switch id="id_pause_kstuff_on_open" title="Pause Kstuff on Game Launch" description="This will pause Kstuff when launching games or apps after the provided delay" value="0"/>
+           <toggle_switch id="id_pause_kstuff_on_open" title="Pause Kstuff on Game Launch" description="Legacy sysentvec pause only works on supported firmware through 10.60; unavailable on FW 11.00+" value="0"/>
              <text_field id="id_pause_kstuff_on_open_secs" title="Kstuff pause delay" second_title="Delay in seconds used for auto pausing kstuff after app launch" keyboard_type="number" min_length="1" max_length="3"/>
             <toggle_switch id="id_enable_kstuff_on_close" title="Unpause Kstuff on Game Close" description="This will unpause Kstuff when closing games or apps, Note: if not paused no action will be taken" value="0"/>
-            <button id="id_download_kstuff" title="Replace kstuff with the latest Kstuff via Github" description="Downloads and Installs the latest kstuff from EchoStretch's Github Repo to /data/etaHEN/kstuff.elf, will replace the one etaHEN auto loads on startup"/>
-            <button id="id_delete_kstuff" title="Delete Kstuff installed via Github" description="This will switch back to etaHENs built-in kstuff"/>
-            <toggle_switch id="id_kstuff_autoload" title="Auto load Kstuff on etaHEN startup"  value="0"/>
 
        </setting_list>
 
@@ -160,23 +165,24 @@
     <toggle_switch id="id_toolbox_auto_start" title="etaHEN Toolbox on Startup" second_title="Toggle toolbox Startup" confirm="If disabled you will have to either re-add the toolbox or change the Startup setting via Itemzflow's settings menu manually, this will NOT disable any auto start plugins" value="0"/>
 
 
-       <!-- Credtis -->
-    <setting_list id="id_etahen_credit_options" title="About"  second_title="etaHEN Credits, Ko-fi Supporters, and more" style="center" >
+       <!-- etaHEN-NG About and contributor credits; kadorna1 port updates. -->
+    <setting_list id="id_etahen_credit_options" title="About etaHEN-NG"  second_title="Credits, supporters, and project information" style="center" >
 
        <setting_list id="id_donation_methods" title="Support the Project" second_title="Do you like the project? Consider Donating">
       <label id="id_method_info" title="★ Donation Methods" style="center"/>
       <label id="id_method_1" title="- GitHub Sponsors  | https://github.com/sponsors/LightningMods" style="center"/>
       </setting_list>
 
-      <setting_list id="id_etahen_credits" title="etaHEN Credits" second_title="Credits and Supporters">
-      <label id="id_etahen_creds_display" title="★ etaHEN Beta 2.5" style="center"/>
+      <setting_list id="id_etahen_credits" title="etaHEN-NG Credits" second_title="Credits and Supporters">
+      <label id="id_etahen_creds_display" title="★ etaHEN-NG 2.5C" style="center"/>
       <label id="id_lead_devs" title="★ Lead Developer(s) ★" style="center"/>
       <label id="id_lead_devs_2" title="- LM (X @LightningMods_, GitHub @LightningMods, Discord @lm_dev)" style="center"/>
       <label id="id_ddkdkd" title="★ etaHEN Contributors ★" style="center"/>
       <label id="id_major_line" title="Specter - Byepervisor          astrelsky          ChendoChap       sleirsgoevy - Kstuff" style="center"/>
       <label id="id_major_line_3" title="John tornblom - elfldr, etc" style="center"/>
+      <label id="id_kadorna1_contributor" title="kadorna1 - etaHEN-NG firmware port and compatibility patches" style="center"/>
       <label id="id_99877777" title="For more info, updates or issues visit the GitHub Repo" style="center"/>
-      <label id="id_99555557" title="https://github.com/LightningMods/etaHEN" style="center"/>
+      <label id="id_99555557" title="https://github.com/kadorna1/etaHEN-NG" style="center"/>
       <label id="id_8585858" title="Special Thanks to all the Supporters including the following:" style="center"/>
       <label id="id_60606066" title="MODDED WARFARE, Bucanero, Echo Stretch, CurrentGenGamesWithNick, Reo Auin, illusion, nanospeedgamer, Nomadic, Michael Crump, Br0ken4life, Mouuu, Newhouse-Estates, Dr Angry " style="left"/>
       <label id="id_60888880" title="Richard Stoltz, Not So Typical Gamer, Doobie, MC, WWIII, dutchfavx, Pulsar, gorshco, illix, Ya Boi Michael, Nineof09, Lostferwords, Kevin, kUiTs, ram" style="left"/>
@@ -194,7 +200,7 @@
         <label id="id_project_1" title="PS5 Payload Dev SDK - https://github.com/ps5-payload-dev/sdk" style="center"/>
         <label id="id_project_2" title="PS5 Payload Dev elfldr - https://github.com/ps5-payload-dev/elfldr" style="center"/>
         <label id="id_project_3" title="PS5 Dev Byepervisor - https://github.com/PS5Dev/Byepervisor" style="center"/>
-        <label id="id_project_4" title="Kstuff by sleirsgoevy - https://github.com/etaHEN/kstuff" style="center"/>
+        <label id="id_project_4" title="kstuff-ng by EchoStretch - https://github.com/EchoStretch/kstuff-ng" style="center"/>
         <label id="id_project_5" title="7-Zip LZMA - https://www.7-zip.org/sdk.html" style="center"/>
         <label id="id_project_6" title="Libhijacker by astrelsky - https://github.com/astrelsky/libhijacker" style="center"/>
         <label id="id_project_7" title="Tiny-json - https://github.com/rafagafe/tiny-json" style="center"/>

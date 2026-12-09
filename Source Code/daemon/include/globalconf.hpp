@@ -41,6 +41,7 @@ struct daemon_settings {
   bool debug_app_jb_msg = false;
   bool auto_eject_disc = false;
   bool overlay_fps = false;
+  int overlay_fps_style = 0; // 0: off, 1: etaHEN, 2: OnionHEN
   StartOpts start_opt = NONE;
   int seconds = 0; // seconds to wait before starting toolbox
   int fan_threshold = 77; // default fan threshold

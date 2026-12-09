@@ -15,6 +15,8 @@ along with this program; see the file COPYING. If not, see
 <http://www.gnu.org/licenses/>.  */
 
 #include "HookedFuncs.hpp"
+#include "settings_bundle_patch.h"
+#include "homeui_top_nav_patch.hpp"
 #include "RemotePlay.h"
 #include "Detour.h"
 #include "ipc.hpp"
@@ -32,11 +34,68 @@ along with this program; see the file COPYING. If not, see
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <signal.h>
+#include <chrono>
 extern "C"{
 #include <ps5/kernel.h>
 }
 
 extern bool is_6xx, is_3xx;
+
+namespace {
+
+using ReactIconSetter = void (*)(MonoObject *, MonoObject *);
+ReactIconSetter original_set_icon_source = nullptr;
+ReactIconSetter set_inverted_icon_source = nullptr;
+constexpr const char *kLauncherIconPath =
+    "/system_ex/vsh_asset/onionhen.png";
+
+void SetIconSource_Hook(MonoObject *instance, MonoObject *source) {
+  if (original_set_icon_source)
+    original_set_icon_source(instance, source);
+
+  static thread_local unsigned int recursion_depth = 0;
+  if (recursion_depth || !instance || !source || !set_inverted_icon_source ||
+      !mono_object_to_string)
+    return;
+
+  MonoObject *exception = nullptr;
+  MonoString *source_text = mono_object_to_string(source, &exception);
+  if (exception || !source_text ||
+      Mono_to_String(source_text).find(kLauncherIconPath) == std::string::npos)
+    return;
+
+  ++recursion_depth;
+  set_inverted_icon_source(instance, source);
+  --recursion_depth;
+  shellui_log("[Launcher-Icon] mirrored etaHEN-NG icon to focus state");
+}
+
+} // namespace
+
+void Install_Launcher_Icon_Focus_Hook(MonoImage *react_pui_image) {
+  if (!react_pui_image) {
+    shellui_log("[Launcher-Icon] ReactNative.PUI image missing; focus icon hook skipped");
+    return;
+  }
+
+  set_inverted_icon_source = reinterpret_cast<ReactIconSetter>(
+      Get_Address_of_Method(react_pui_image, "ReactNative.Views.UI3.View",
+                            "ReactButtonShadowNode", "SetinvertedIconSource", 1));
+  const uint64_t target = Get_Address_of_Method(
+      react_pui_image, "ReactNative.Views.UI3.View", "ReactButtonShadowNode",
+      "SetIconSource", 1);
+  if (!target || !set_inverted_icon_source) {
+    shellui_log("[Launcher-Icon] ReactButton icon methods unavailable target=%d focus=%d",
+                target ? 1 : 0, set_inverted_icon_source ? 1 : 0);
+    return;
+  }
+
+  original_set_icon_source = reinterpret_cast<ReactIconSetter>(
+      DetourFunction(target, reinterpret_cast<void *>(&SetIconSource_Hook)));
+  shellui_log("[Launcher-Icon] focus icon hook %s",
+              original_set_icon_source ? "installed" : "failed");
+}
+
 /* ================================= ORIG HOOKED MONO FUNCS ============================================= */
 int (*oOnPress)(MonoObject* Instance, MonoObject* element, MonoObject* e) = nullptr;
 int (*oOnPreCreate)(MonoObject* Instance, MonoObject* element) = nullptr;
@@ -55,6 +114,9 @@ MonoString* (*getIpMacHost)(uint64_t inst, SceNetIfName name) = nullptr;
 bool (*boot_orig)(MonoString* uri, int opt, MonoString* titleIdForBootAction) = nullptr;
 void (*OnShareButton_orig)(MonoObject* data) = nullptr;
 bool (*boot_orig_2)(MonoString* uri, int opt) = nullptr;
+bool uses_old_debug_settings_route = false;
+void (*DebugSettings_GetModel_orig)(MonoObject* instance, MonoObject* param, MonoObject* promise) = nullptr;
+void (*ReactNavigatorManager_UpdateNavigationState_orig)(MonoObject* instance, MonoObject* state) = nullptr;
 
 void (*CaptureScreen_orig_old)(MonoObject * inst, int userId, long deviceId, int capType, MonoObject* capacityInfo) = nullptr;
 void (*CaptureScreen_orig_new)(MonoObject * inst, int userId, long deviceId, int capType, MonoString* format, MonoObject* capacityInfo) = nullptr;
@@ -89,7 +151,6 @@ MonoClass* MemoryStream_IO = nullptr;
 */
 std::atomic_bool install_thread_in_progress(false);
 std::atomic_bool cheat_action_in_progress(false);
-std::atomic_bool download_kstuff_thread_in_progress(false);
 
 static std::string current_menu_tid;
 int usbpath();
@@ -146,9 +207,12 @@ void RemoveGameWidget(RemoveWidget widget) {
     case REMOVE_ALL_OVERLAYS:
         removeWidgets({ "id_gpu_temp_value", "id_gpu_usage_value", "id_gpu_label",
                         "id_cpu_label", "id_cpu_temp_value", "id_cpu_usage_value",
+                        "id_fan_label", "id_fan_value",
                         "id_ram_label", "id_ram_value",
                         "id_fps_label", "id_fps_value", 
-                        "id_ip_label", "id_ip_value" });
+                        "id_ip_label", "id_ip_value", "id_onion_overlay_bg",
+                        "id_fps_sep", "id_cpu_sep", "id_gpu_sep", "id_fan_sep",
+                        "id_ram_sep", "id_ip_sep" });
 		break;
     case REMOVE_KSTUFF_DISABLED:
 		removeWidgets({ "id_kstuff_disabled_label" });
@@ -164,18 +228,25 @@ void CreateGameWidget(CreateWidget widget) {
 
     switch (widget) {
     case CREATE_GPU_OVERLAY:
-        configs = {
-            {"id_gpu_label", global_conf.overlay_gpu_x, global_conf.overlay_gpu_y, "GPU", 1, 0.0f, 1.0f, 0.0f, 1.0f},        // Green + Bold
-            {"id_gpu_temp_value", global_conf.overlay_gpu_x + 70.0f, global_conf.overlay_gpu_y, "--C", 0, 1.0f, 0.6f, 0.0f, 1.0f},   // Orange
-            {"id_gpu_usage_value", global_conf.overlay_gpu_x + 115.0f, global_conf.overlay_gpu_y, "--%", 0, 1.0f, 0.6f, 0.0f, 1.0f}  // Orange
-        };
+        configs.push_back({"id_gpu_label", global_conf.overlay_gpu_x, global_conf.overlay_gpu_y, "GPU", 1, 0.0f, 1.0f, 0.0f, 1.0f});
+        if (global_conf.overlay_gpu_temp)
+            configs.push_back({"id_gpu_temp_value", global_conf.overlay_gpu_x + 70.0f, global_conf.overlay_gpu_y, "--C", 0, 1.0f, 0.6f, 0.0f, 1.0f});
+        if (global_conf.overlay_gpu)
+            configs.push_back({"id_gpu_usage_value", global_conf.overlay_gpu_x + (global_conf.overlay_gpu_temp ? 115.0f : 70.0f), global_conf.overlay_gpu_y, "--%", 0, 1.0f, 0.6f, 0.0f, 1.0f});
         break;
 
     case CREATE_CPU_OVERLAY:
+        configs.push_back({"id_cpu_label", global_conf.overlay_cpu_x, global_conf.overlay_cpu_y, "CPU", 1, 0.0f, 1.0f, 1.0f, 1.0f});
+        if (global_conf.overlay_cpu_temp)
+            configs.push_back({"id_cpu_temp_value", global_conf.overlay_cpu_x + 70.0f, global_conf.overlay_cpu_y, "--C", 0, 1.0f, 0.6f, 0.0f, 1.0f});
+        if (global_conf.overlay_cpu || global_conf.all_cpu_usage)
+            configs.push_back({"id_cpu_usage_value", global_conf.overlay_cpu_x + (global_conf.overlay_cpu_temp ? 115.0f : 70.0f), global_conf.overlay_cpu_y, "--%", 0, 1.0f, 0.6f, 0.0f, 1.0f});
+        break;
+
+    case CREATE_FAN_OVERLAY:
         configs = {
-            {"id_cpu_label", global_conf.overlay_cpu_x, global_conf.overlay_cpu_y, "CPU", 1, 0.0f, 1.0f, 1.0f, 1.0f},        // Cyan + Bold
-            {"id_cpu_temp_value", global_conf.overlay_cpu_x + 70.0f, global_conf.overlay_cpu_y, "--C", 0, 1.0f, 0.6f, 0.0f, 1.0f},   // Orange
-            {"id_cpu_usage_value", global_conf.overlay_cpu_x + 115.0f, global_conf.overlay_cpu_y, "--%", 0, 1.0f, 0.6f, 0.0f, 1.0f}  // Orange
+            {"id_fan_label", global_conf.overlay_fan_x, global_conf.overlay_fan_y, "FAN", 1, 0.5f, 1.0f, 0.5f, 1.0f},
+            {"id_fan_value", global_conf.overlay_fan_x + 70.0f, global_conf.overlay_fan_y, "--%", 0, 1.0f, 1.0f, 1.0f, 1.0f}
         };
         break;
 
@@ -188,8 +259,12 @@ void CreateGameWidget(CreateWidget widget) {
 
     case CREATE_FPS_OVERLAY:
         configs = {
-            {"id_fps_label", global_conf.overlay_fps_x, global_conf.overlay_fps_y, "FPS:", 1, 1.0f, 0.0f, 1.0f, 1.0f},       // Magenta + Bold
-            {"id_fps_value", global_conf.overlay_fps_x + 70.0f, global_conf.overlay_fps_y, "--- FPS", 0, 1.0f, 1.0f, 1.0f, 1.0f}     // White
+            {"id_fps_label", global_conf.overlay_fps_x, global_conf.overlay_fps_y,
+             global_conf.overlay_fps_style == 2 ? "FPS" : "FPS:", 1,
+             global_conf.overlay_fps_style == 2 ? 1.0f : 1.0f,
+             global_conf.overlay_fps_style == 2 ? 0.90f : 0.0f,
+             global_conf.overlay_fps_style == 2 ? 0.0f : 1.0f, 1.0f},
+            {"id_fps_value", global_conf.overlay_fps_x + 70.0f, global_conf.overlay_fps_y, "---", 0, 1.0f, 1.0f, 1.0f, 1.0f}
         };
         break;
     case CREATE_IP_OVERLAY:
@@ -199,26 +274,19 @@ void CreateGameWidget(CreateWidget widget) {
 	     };
 	     break;
     case CREATE_ALL_OVERLAYS:
-        configs = {
-            // GPU Overlay
-            {"id_gpu_label", global_conf.overlay_gpu_x, global_conf.overlay_gpu_y, "GPU", 1, 0.0f, 1.0f, 0.0f, 1.0f},        // Green + Bold
-            {"id_gpu_temp_value", global_conf.overlay_gpu_x + 70.0f, global_conf.overlay_gpu_y, "--C", 0, 1.0f, 0.6f, 0.0f, 1.0f},   // Orange
-            {"id_gpu_usage_value", global_conf.overlay_gpu_x + 115.0f, global_conf.overlay_gpu_y, "--%", 0, 1.0f, 0.6f, 0.0f, 1.0f},  // Orange
-            // CPU Overlay
-            {"id_cpu_label", global_conf.overlay_cpu_x, global_conf.overlay_cpu_y, "CPU", 1, 0.0f, 1.0f, 1.0f, 1.0f},        // Cyan + Bold
-            {"id_cpu_temp_value", global_conf.overlay_cpu_x + 70.0f, global_conf.overlay_cpu_y, "--C", 0, 1.0f, 0.6f, 0.0f, 1.0f},   // Orange
-            {"id_cpu_usage_value", global_conf.overlay_cpu_x + 115.0f, global_conf.overlay_cpu_y, "--%", 0, 1.0f, 0.6f, 0.0f, 1.0f},  // Orange
-            // RAM Overlay
-            {"id_ram_label", global_conf.overlay_ram_x, global_conf.overlay_ram_y, "RAM", 1, 0.0f, 1.0f, 1.0f, 1.0f},        // Cyan + Bold
-            {"id_ram_value", global_conf.overlay_ram_x + 70.0f, global_conf.overlay_ram_y, "----- MB", 0, 1.0f, 0.6f, 0.0f, 1.0f},    // Orange
-            // FPS Overlay
-			{"id_fps_label", global_conf.overlay_fps_x, global_conf.overlay_fps_y, "FPS:", 1, 1.0f, 0.0f, 1.0f, 1.0f},       // Magenta + Bold
-            {"id_fps_value", global_conf.overlay_fps_x + 70.0f, global_conf.overlay_fps_y, "--- FPS", 0, 1.0f, 1.0f, 1.0f, 1.0f},     // White
-
-            { "id_ip_label", global_conf.overlay_ip_x, global_conf.overlay_ip_y, "IP:", 1, 0.0f, 1.0f, 0.0f, 1.0f },       // Green + Bold
-            { "id_ip_value", global_conf.overlay_ip_x + 70.0f, global_conf.overlay_ip_y, "---.---.---.---", 0, 1.0f, 1.0f, 1.0f, 1.0f }     // White
-		};
-        break;
+        if (global_conf.overlay_gpu || global_conf.overlay_gpu_temp)
+            CreateGameWidget(CREATE_GPU_OVERLAY);
+        if (global_conf.overlay_cpu || global_conf.overlay_cpu_temp || global_conf.all_cpu_usage)
+            CreateGameWidget(CREATE_CPU_OVERLAY);
+        if (global_conf.overlay_fan_speed)
+            CreateGameWidget(CREATE_FAN_OVERLAY);
+        if (global_conf.overlay_ram)
+            CreateGameWidget(CREATE_RAM_OVERLAY);
+        if (global_conf.overlay_fps)
+            CreateGameWidget(CREATE_FPS_OVERLAY);
+        if (global_conf.overlay_ip)
+            CreateGameWidget(CREATE_IP_OVERLAY);
+        return;
       case CREATE_KSTUFF_DISABLED:
           configs = {
              {"id_kstuff_disabled_label", 850.0f, 20.0f, "KStuff is Disabled via Shortcut", 1, 1.0f, 0.0f, 0.0f, 1.0f} // Red + Bold
@@ -234,6 +302,226 @@ void CreateGameWidget(CreateWidget widget) {
             config.bold, 0, config.r, config.g, config.b, config.a);
         Widget_Append_Child(rootWidget, label);
     }
+}
+
+namespace {
+
+constexpr float kOnionBarHeight = 24.0f;
+constexpr float kOnionBarGap = 28.0f;
+constexpr float kOnionEdgeInset = 24.0f;
+
+void add_onion_overlay_label(MonoObject *root, MonoObject *font,
+                             const char *name, float x, float y,
+                             const char *text, float r, float g, float b) {
+    MonoObject *label = CreateLabel(name, x, y, text, font, 1, 0, r, g, b, 1.0f);
+    if (label)
+        Widget_Append_Child(root, label);
+}
+
+void create_onion_overlay() {
+    MonoObject *root = Get_Property<MonoObject *>(
+        pui_img, "Sce.PlayStation.PUI.UI2", "Scene", Game, "RootWidget");
+    MonoClass *widgetClass =
+        mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Widget");
+    if (!root || !widgetClass) {
+        shellui_log("[Overlay] OnionHEN bar could not resolve the game root");
+        return;
+    }
+
+    float screen_w = Get_Property<float>(widgetClass, root, "Width");
+    float screen_h = Get_Property<float>(widgetClass, root, "Height");
+    if (screen_w <= 1.0f)
+        screen_w = 1920.0f;
+    if (screen_h <= 1.0f)
+        screen_h = 1080.0f;
+
+    const bool show_fps = global_conf.overlay_fps;
+    const bool show_cpu_usage = global_conf.overlay_cpu || global_conf.all_cpu_usage;
+    const bool show_cpu_temp = global_conf.overlay_cpu_temp;
+    const bool show_cpu = show_cpu_usage || show_cpu_temp;
+    const bool show_gpu_usage = global_conf.overlay_gpu;
+    const bool show_gpu_temp = global_conf.overlay_gpu_temp;
+    const bool show_gpu = show_gpu_usage || show_gpu_temp;
+    const bool show_fan = global_conf.overlay_fan_speed;
+    const bool show_ram = global_conf.overlay_ram;
+    const bool show_ip = global_conf.overlay_ip;
+    const float fps_w = 125.0f;
+    const float cpu_w = global_conf.all_cpu_usage ? 420.0f :
+                        64.0f + (show_cpu_temp ? 56.0f : 0.0f) +
+                        (show_cpu_usage ? 56.0f : 0.0f);
+    const float gpu_w = 64.0f + (show_gpu_temp ? 56.0f : 0.0f) +
+                        (show_gpu_usage ? 56.0f : 0.0f);
+    const float fan_w = 112.0f;
+    const float ram_w = 150.0f;
+    const float ip_w = 210.0f;
+
+    float content_w = 0.0f;
+    int visible_groups = 0;
+    auto include_group = [&](bool visible, float width) {
+        if (!visible)
+            return;
+        if (visible_groups++)
+            content_w += kOnionBarGap;
+        content_w += width;
+    };
+    include_group(show_fps, fps_w);
+    include_group(show_cpu, cpu_w);
+    include_group(show_gpu, gpu_w);
+    include_group(show_fan, fan_w);
+    include_group(show_ram, ram_w);
+    include_group(show_ip, ip_w);
+    if (visible_groups == 0)
+        return;
+
+    const bool bottom = global_conf.overlay_pos == OVERLAY_POS_BOTTOM_LEFT ||
+                        global_conf.overlay_pos == OVERLAY_POS_BOTTOM_RIGHT;
+    const bool right = global_conf.overlay_pos == OVERLAY_POS_TOP_RIGHT ||
+                       global_conf.overlay_pos == OVERLAY_POS_BOTTOM_RIGHT;
+    const bool center = global_conf.overlay_pos == OVERLAY_POS_TOP_CENTER;
+    const float bar_y = bottom ? screen_h - kOnionBarHeight : 0.0f;
+    float x = kOnionEdgeInset;
+    if (right)
+        x = screen_w - content_w - kOnionEdgeInset;
+    else if (center)
+        x = (screen_w - content_w) * 0.5f;
+    if (x < kOnionEdgeInset)
+        x = kOnionEdgeInset;
+
+    MonoClass *panelClass =
+        mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Panel");
+    MonoObject *panel = panelClass ? New_Object(panelClass) : nullptr;
+    if (panel) {
+        mono_runtime_object_init(panel);
+        Set_Property(panelClass, panel, "Name",
+                     mono_string_new(Root_Domain, "id_onion_overlay_bg"));
+        Set_Property(panelClass, panel, "X", 0.0f);
+        Set_Property(panelClass, panel, "Y", bar_y);
+        Set_Property(panelClass, panel, "Width", screen_w);
+        Set_Property(panelClass, panel, "Height", kOnionBarHeight);
+        MonoObject *background = CreateUIColor(0.0f, 0.0f, 0.0f, 180.0f / 255.0f);
+        if (background)
+            Set_Property_Invoke(panelClass, panel, "BackgroundColor", background);
+        Set_Property(panelClass, panel, "BackgroundVisibility", true);
+        Set_Property(panelClass, panel, "BackgroundOpacity", 1.0f);
+        Set_Property(panelClass, panel, "BackgroundStyle", 1);
+        Widget_Append_Child(root, panel);
+    } else {
+        shellui_log("[Overlay] OnionHEN translucent panel unavailable");
+    }
+
+    MonoObject *font = CreateUIFont(18, 1, 900);
+    if (!font) {
+        shellui_log("[Overlay] OnionHEN bar font unavailable");
+        return;
+    }
+    const float y = bar_y + 5.0f;
+    const float white = 1.0f;
+    const float fps_r = 1.0f, fps_g = 230.0f / 255.0f, fps_b = 0.0f;
+    const float cpu_r = 102.0f / 255.0f, cpu_g = 1.0f, cpu_b = 102.0f / 255.0f;
+    const float gpu_r = 179.0f / 255.0f, gpu_g = 102.0f / 255.0f, gpu_b = 1.0f;
+    const float fan_r = 0.5f, fan_g = 1.0f, fan_b = 0.5f;
+    const float ram_r = 1.0f, ram_g = 179.0f / 255.0f, ram_b = 77.0f / 255.0f;
+    const float ip_r = 128.0f / 255.0f, ip_g = 179.0f / 255.0f, ip_b = 1.0f;
+    bool has_group = false;
+    auto begin_group = [&](const char *separator) {
+        if (has_group) {
+            add_onion_overlay_label(root, font, separator, x + 8.0f, y, "|",
+                                    0.75f, 0.75f, 0.75f);
+            x += kOnionBarGap;
+        }
+        has_group = true;
+        return x;
+    };
+
+    if (show_fps) {
+        const float group_x = begin_group("id_fps_sep");
+        add_onion_overlay_label(root, font, "id_fps_label", group_x, y, "FPS",
+                                fps_r, fps_g, fps_b);
+        add_onion_overlay_label(root, font, "id_fps_value", group_x + 46.0f, y,
+                                "--", white, white, white);
+        x = group_x + fps_w;
+    }
+    if (show_cpu) {
+        const float group_x = begin_group("id_cpu_sep");
+        add_onion_overlay_label(root, font, "id_cpu_label", group_x, y, "CPU",
+                                cpu_r, cpu_g, cpu_b);
+        float value_x = group_x + 46.0f;
+        if (show_cpu_temp) {
+            add_onion_overlay_label(root, font, "id_cpu_temp_value", value_x,
+                                    y, "--C", white, white, white);
+            value_x += 56.0f;
+        }
+        if (show_cpu_usage)
+            add_onion_overlay_label(root, font, "id_cpu_usage_value", value_x,
+                                    y, "--%", white, white, white);
+        x = group_x + cpu_w;
+    }
+    if (show_gpu) {
+        const float group_x = begin_group("id_gpu_sep");
+        add_onion_overlay_label(root, font, "id_gpu_label", group_x, y, "GPU",
+                                gpu_r, gpu_g, gpu_b);
+        float value_x = group_x + 46.0f;
+        if (show_gpu_temp) {
+            add_onion_overlay_label(root, font, "id_gpu_temp_value", value_x,
+                                    y, "--C", white, white, white);
+            value_x += 56.0f;
+        }
+        if (show_gpu_usage)
+            add_onion_overlay_label(root, font, "id_gpu_usage_value", value_x,
+                                    y, "--%", white, white, white);
+        x = group_x + gpu_w;
+    }
+    if (show_fan) {
+        const float group_x = begin_group("id_fan_sep");
+        add_onion_overlay_label(root, font, "id_fan_label", group_x, y, "FAN",
+                                fan_r, fan_g, fan_b);
+        add_onion_overlay_label(root, font, "id_fan_value", group_x + 46.0f, y,
+                                "--%", white, white, white);
+        x = group_x + fan_w;
+    }
+    if (show_ram) {
+        const float group_x = begin_group("id_ram_sep");
+        add_onion_overlay_label(root, font, "id_ram_label", group_x, y, "RAM",
+                                ram_r, ram_g, ram_b);
+        add_onion_overlay_label(root, font, "id_ram_value", group_x + 50.0f, y,
+                                "---- MB", white, white, white);
+        x = group_x + ram_w;
+    }
+    if (show_ip) {
+        const float group_x = begin_group("id_ip_sep");
+        add_onion_overlay_label(root, font, "id_ip_label", group_x, y, "IP",
+                                ip_r, ip_g, ip_b);
+        add_onion_overlay_label(root, font, "id_ip_value", group_x + 34.0f, y,
+                                "---.---.---.---", white, white, white);
+    }
+    shellui_log("[Overlay] OnionHEN horizontal bar created groups=%d width=%.0f",
+                visible_groups, content_w);
+}
+
+} // namespace
+
+void CreateOverlayWidgets() {
+    if (global_conf.overlay_fps_style == 2) {
+        create_onion_overlay();
+        return;
+    }
+    if (global_conf.overlay_cpu || global_conf.overlay_cpu_temp || global_conf.all_cpu_usage)
+        CreateGameWidget(CREATE_CPU_OVERLAY);
+    if (global_conf.overlay_fan_speed)
+        CreateGameWidget(CREATE_FAN_OVERLAY);
+    if (global_conf.overlay_ram)
+        CreateGameWidget(CREATE_RAM_OVERLAY);
+    if (global_conf.overlay_gpu || global_conf.overlay_gpu_temp)
+        CreateGameWidget(CREATE_GPU_OVERLAY);
+    if (global_conf.overlay_fps)
+        CreateGameWidget(CREATE_FPS_OVERLAY);
+    if (global_conf.overlay_ip)
+        CreateGameWidget(CREATE_IP_OVERLAY);
+}
+
+void RebuildOverlayWidgets() {
+    RemoveGameWidget(REMOVE_ALL_OVERLAYS);
+    CreateOverlayWidgets();
 }
 
 extern "C"{
@@ -311,24 +599,35 @@ error:
 }
 
 void patch_bundle_strings(unsigned char* buffer, int* size_ptr, int actual_size) {
-  if (!buffer || !size_ptr) {
+  if (!buffer || actual_size <= 0) {
       return;
   }
-  
-  // Replace "Debug Settings" with "etaHEN Toolbox"
-  int count = replace_all(buffer, size_ptr, actual_size, "Debug Settings", "etaHEN Toolbox");
-#if SHELL_DEBUG == 1
-  if (count > 0) {
-      shellui_log("patch_bundle_strings: Replaced %d occurrences of 'Debug Settings' with 'etaHEN Toolbox'", count);
-  } else {
-      shellui_log("patch_bundle_strings: No occurrences of 'Debug Settings' found");
+
+  (void)size_ptr;
+  static unsigned int toolbox_bundle_trace_count = 0;
+  const unsigned int trace_index = toolbox_bundle_trace_count++;
+  const char *profile = nullptr;
+  const SettingsBundleLabelPatchResult result =
+      patch_settings_bundle_label(buffer, static_cast<size_t>(actual_size),
+                                  &profile);
+  const char *status = "not a fingerprinted Settings bundle";
+  switch (result) {
+    case SettingsBundleLabelPatchResult::Patched:
+      status = "label patched";
+      break;
+    case SettingsBundleLabelPatchResult::AlreadyPatched:
+      status = "label already patched";
+      break;
+    case SettingsBundleLabelPatchResult::RecognizedLabelMissing:
+      status = "known bundle label not found";
+      break;
+    case SettingsBundleLabelPatchResult::NotRecognized:
+      break;
   }
-#else
-  (void)count;
-#endif
-  
-  // Replace "icon_setting" with "etahen_sicon"
-  replace_all(buffer, size_ptr, actual_size, "icon_setting", "etahen_sicon");
+  if (trace_index < 8 || result != SettingsBundleLabelPatchResult::NotRecognized) {
+    shellui_log("[Toolbox-Label] bundle #%u size=%d status=%s profile=%s",
+                trace_index, actual_size, status, profile ? profile : "unknown");
+  }
 }
 
 int ioctl_hook(int fd, unsigned long request, void *argp) {
@@ -338,10 +637,29 @@ int ioctl_hook(int fd, unsigned long request, void *argp) {
   int ret = __syscall(IOCTL_SYSCALL, fd, request, argp);
   if (ret == 0 && request == DECRYPT_RNPS_BUNDLE) {
       ioctl_C0105203_args *args = (ioctl_C0105203_args *)argp;
+      static unsigned int rnps_trace_count = 0;
+      const unsigned int rnps_trace = rnps_trace_count++;
+      if (args && args->buffer && args->size > 0) {
+        if (rnps_trace < 16) {
+          const unsigned char *bytes =
+              static_cast<const unsigned char *>(args->buffer);
+          shellui_log("[HomeUI-Shortcut] decrypted RNPS #%u size=%d head=%02x %02x %02x %02x",
+                      rnps_trace, args->size,
+                      args->size > 0 ? bytes[0] : 0,
+                      args->size > 1 ? bytes[1] : 0,
+                      args->size > 2 ? bytes[2] : 0,
+                      args->size > 3 ? bytes[3] : 0);
+        }
 #if SHELL_DEBUG == 1
       shellui_log("ioctl_hook called with fd: %d, request: 0x%X, argp: %p", fd, request, argp);
 #endif
-      patch_bundle_strings((unsigned char*)args->buffer, &args->size, args->size);
+        patch_bundle_strings((unsigned char*)args->buffer, &args->size, args->size);
+        patch_homeui_top_nav(static_cast<unsigned char *>(args->buffer),
+                             &args->size, args->size);
+      } else {
+        shellui_log("[HomeUI-Shortcut] RNPS decrypt returned invalid buffer args=%p",
+                    static_cast<void *>(args));
+      }
   }
   return ret;
 }
@@ -360,17 +678,35 @@ void CallDecrypt(unsigned char* bundleData, int bundleOffset, int bundleSize, in
   }
   
   CallDecrypt_orig(bundleData, bundleOffset, bundleSize, payloadOffset, realPayloadSize);
+  static unsigned int homeui_decrypt_trace_count = 0;
+  if (homeui_decrypt_trace_count < 32) {
+    shellui_log("[HomeUI-Shortcut] managed decrypt #%u offset=%d size=%d payload_offset=%d payload_size=%d",
+                homeui_decrypt_trace_count, bundleOffset, bundleSize,
+                *payloadOffset, *realPayloadSize);
+  }
+  ++homeui_decrypt_trace_count;
   patch_bundle_strings(bundleData, realPayloadSize, *realPayloadSize);
+  patch_homeui_top_nav(bundleData, realPayloadSize, *realPayloadSize);
 }
 
 
 
+// kadorna1: the legacy sysentvec toggle is limited to its verified profiles;
+// kstuff-ng does not expose a compatible pause API on FW 11.00 and newer.
 void pause_resume_kstuff(KstuffPauseStatus opt, bool notify_user)
 {
   intptr_t sysentvec = 0;
   intptr_t sysentvec_ps4 = 0;
   bool success = false;
-  switch(kernel_get_fw_version() & 0xffff0000) {
+  const uint32_t firmware = kernel_get_fw_version() & 0xffff0000u;
+  if (firmware >= 0x11000000u) {
+    shellui_log("[Kstuff] Legacy sysentvec pause is unsupported by kstuff-ng on firmware 0x%08x", firmware);
+    if (notify_user) {
+      notify("Kstuff pause/resume is unavailable on FW 11.00+");
+    }
+    return;
+  }
+  switch(firmware) {
   case 0x1000000:
   case 0x1010000:
   case 0x1020000:
@@ -471,11 +807,17 @@ void pause_resume_kstuff(KstuffPauseStatus opt, bool notify_user)
     break;
  
   default:
-    notify("Unsupported firmware");
+    shellui_log("[Kstuff] No verified sysentvec pause profile for firmware 0x%08x", firmware);
+    if (notify_user) {
+      notify("Kstuff pause/resume is unavailable on this firmware");
+    }
+    return;
   }
 
   if(!success){
-      notify("Failed to get sysentvec address, aborting...");
+      if (notify_user) {
+        notify("Failed to get sysentvec address, aborting...");
+      }
       return;
   }
 
@@ -546,6 +888,11 @@ void pause_resume_kstuff(KstuffPauseStatus opt, bool notify_user)
 }
 
 void* kstuff_pause_thread(void* arg){
+    if ((kernel_get_fw_version() & 0xffff0000u) >= 0x11000000u) {
+        shellui_log("[Kstuff] Skipping legacy auto-pause on firmware 0x%08x",
+                    kernel_get_fw_version() & 0xffff0000u);
+        return nullptr;
+    }
     sleep(2);
     sleep(global_conf.pause_kstuff_on_open_secs);
 
@@ -1057,20 +1404,6 @@ void* reload_cheats_thr(void*){
     return nullptr;
 }
 
-void* kstuff_download_thread(void* args) {
-    if (download_kstuff_thread_in_progress) {
-        notify("Download action already in progress, please wait for it to complete...");
-        pthread_exit(nullptr);
-        return nullptr;
-    }
-    download_kstuff_thread_in_progress = true;
-    IPC_Client& util_ipc = IPC_Client::getInstance(true);
-    shellui_log("Ret: 0x%X", util_ipc.DownloadKstuff());
-    download_kstuff_thread_in_progress = false;
-    pthread_exit(nullptr);
-    return nullptr;
-}
-
 int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
 {
     bool& FTP = global_conf.FTP;
@@ -1097,9 +1430,7 @@ int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
         "id_download_store",
         "id_dl_cheats",
         "id_reload_cheats",
-        "id_save_rp_info",
-        "id_download_kstuff",
-        "id_delete_kstuff"
+        "id_save_rp_info"
     };
 
 
@@ -1143,85 +1474,84 @@ int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
 #if SHELL_DEBUG==1
     shellui_log("[LM HOOK] OnPress_Hook: Id: %s, Value: %s", id.c_str(), value.c_str());
 #endif
-    if (id == "id_download_kstuff") {
-        pthread_t thr;
-        pthread_create(&thr, nullptr, kstuff_download_thread, nullptr);
-        pthread_detach(thr);
-    }
-    else if (id == "id_overlay_gpu") {
+    if (id == "id_overlay_gpu") {
 		if (atoi(value.c_str()) == global_conf.overlay_gpu) {
 			return oOnPress(Instance, element, e);
 		}
-        if (!atoi(value.c_str())) {
-            RemoveGameWidget(REMOVE_GPU_OVERLAY);
-        }
-        else {
-			CreateGameWidget(CREATE_GPU_OVERLAY);
-        }
-
-        global_conf.overlay_gpu = !global_conf.overlay_gpu;
+        global_conf.overlay_gpu = atoi(value.c_str()) != 0;
+        RebuildOverlayWidgets();
     }
     else if (id == "id_overlay_cpu") {
 		if (atoi(value.c_str()) == global_conf.overlay_cpu) {
 			return oOnPress(Instance, element, e);
 		}
-        if (!atoi(value.c_str())) {
-            if (!global_conf.all_cpu_usage) {
-				RemoveGameWidget(REMOVE_CPU_OVERLAY);
-            }
-            else {
+        const bool enabled = atoi(value.c_str()) != 0;
+        if (!enabled && global_conf.all_cpu_usage) {
 				notify("To disable CPU overlay, please disable the All CPU usage option first");
 				return oOnPress(Instance, element, e);
-            }
         }
-        else {
-			CreateGameWidget(CREATE_CPU_OVERLAY);
-            
-        }
-
-        global_conf.overlay_cpu = !global_conf.overlay_cpu;
+        global_conf.overlay_cpu = enabled;
+        RebuildOverlayWidgets();
+    }
+    else if (id == "id_overlay_cpu_temp") {
+        const bool enabled = atoi(value.c_str()) != 0;
+        if (enabled == global_conf.overlay_cpu_temp)
+            return oOnPress(Instance, element, e);
+        global_conf.overlay_cpu_temp = enabled;
+        RebuildOverlayWidgets();
+    }
+    else if (id == "id_overlay_gpu_temp") {
+        const bool enabled = atoi(value.c_str()) != 0;
+        if (enabled == global_conf.overlay_gpu_temp)
+            return oOnPress(Instance, element, e);
+        global_conf.overlay_gpu_temp = enabled;
+        RebuildOverlayWidgets();
+    }
+    else if (id == "id_overlay_fan_speed") {
+        const bool enabled = atoi(value.c_str()) != 0;
+        if (enabled == global_conf.overlay_fan_speed)
+            return oOnPress(Instance, element, e);
+        global_conf.overlay_fan_speed = enabled;
+        RebuildOverlayWidgets();
     }
     else if (id == "id_overlay_ram") {
 		if (atoi(value.c_str()) == global_conf.overlay_ram) {
 			return oOnPress(Instance, element, e);
 		}
-        if (!atoi(value.c_str())) {
-			RemoveGameWidget(REMOVE_RAM_OVERLAY);
-        }
-        else {
-			CreateGameWidget(CREATE_RAM_OVERLAY);   
-        }
-
-        global_conf.overlay_ram = !global_conf.overlay_ram;
+        global_conf.overlay_ram = atoi(value.c_str()) != 0;
+        RebuildOverlayWidgets();
     }
-    else if (id == "id_overlay_fps") {
-		if (atoi(value.c_str()) == global_conf.overlay_fps) {
-			return oOnPress(Instance, element, e);
-		}
-        if (!atoi(value.c_str())) {
-			RemoveGameWidget(REMOVE_FPS_OVERLAY);
-            unlink("/system_tmp/fps_enabled");
-            
-        }
-        else {
-			CreateGameWidget(CREATE_FPS_OVERLAY);
-            touch_file("/system_tmp/fps_enabled");
-        }
+    else if (id == "id_overlay_fps_style") {
+        int style = atoi(value.c_str());
+        if (style < 0 || style > 2)
+            style = 0;
+        if (style == global_conf.overlay_fps_style)
+            return oOnPress(Instance, element, e);
 
-        global_conf.overlay_fps = !global_conf.overlay_fps;
+        unlink("/system_tmp/fps_enabled");
+        unlink("/system_tmp/onionhen_fps_enabled");
+        global_conf.overlay_fps_style = style;
+        global_conf.overlay_fps = style != 0;
+        if (style == 1) {
+            if (!touch_file("/system_tmp/fps_enabled"))
+                shellui_log("[FPS] failed to create etaHEN marker");
+        } else if (style == 2) {
+            if (!touch_file("/system_tmp/onionhen_fps_enabled"))
+                shellui_log("[FPS] failed to create OnionHEN marker");
+        }
+        shellui_log("[FPS] selected style=%d eta_marker=%d onion_marker=%d",
+                    style, if_exists("/system_tmp/fps_enabled") ? 1 : 0,
+                    if_exists("/system_tmp/onionhen_fps_enabled") ? 1 : 0);
+        RebuildOverlayWidgets();
+        if (style != 0)
+            notify("FPS counter style updated");
     }
     else if (id == "id_overlay_ip") {
 		if (atoi(value.c_str()) == global_conf.overlay_ip) {
 			return oOnPress(Instance, element, e);
 		}
-        if (!atoi(value.c_str())) {
-            RemoveGameWidget(REMOVE_IP_OVERLAY);
-        }
-        else {
-            CreateGameWidget(CREATE_IP_OVERLAY);
-        }
-
-        global_conf.overlay_ip = !global_conf.overlay_ip;
+        global_conf.overlay_ip = atoi(value.c_str()) != 0;
+        RebuildOverlayWidgets();
 	}
     else if (id == "id_overlay_kstuff") {
         if (atoi(value.c_str()) == global_conf.overlay_kstuff) {
@@ -1241,115 +1571,40 @@ int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
             notify("To change CPU overlay mode, please enable the CPU overlay first");
             return oOnPress(Instance, element, e);
 		}
-        global_conf.all_cpu_usage = !global_conf.all_cpu_usage;
+        global_conf.all_cpu_usage = atoi(value.c_str()) != 0;
+        RebuildOverlayWidgets();
     }
     else if (id == "id_overlay_change_pos") {
 
-        if((overlay_positions)atoi(value.c_str()) == global_conf.overlay_pos){
+        const int requested_position = atoi(value.c_str());
+        if (requested_position < OVERLAY_POS_TOP_LEFT ||
+            requested_position > OVERLAY_POS_TOP_CENTER) {
+            notify("Invalid overlay position");
             return oOnPress(Instance, element, e);
-		}
+        }
+        const overlay_positions new_position =
+            static_cast<overlay_positions>(requested_position);
+        if (new_position == global_conf.overlay_pos) {
+            return oOnPress(Instance, element, e);
+        }
 
-        global_conf.overlay_pos = (overlay_positions)atoi(value.c_str());
-
-        if (global_conf.overlay_pos == OVERLAY_POS_TOP_LEFT) {
-            global_conf.overlay_fps_x = 10.0f;
-            global_conf.overlay_fps_y = 10.0f;
-
-            global_conf.overlay_gpu_x = 10.0f;
-            global_conf.overlay_gpu_y = 35.0f;
-
-            global_conf.overlay_cpu_x = 10.0f;
-            global_conf.overlay_cpu_y = 60.0f;
-
-            global_conf.overlay_ram_x = 10.0f;
-            global_conf.overlay_ram_y = 85.0f;
-
-            global_conf.overlay_ip_x = 10.0f;
-            global_conf.overlay_ip_y = 110.0f;
-        }
-        else if (global_conf.overlay_pos == OVERLAY_POS_BOTTOM_LEFT) {
-            global_conf.overlay_ram_x = 10.0f;
-            global_conf.overlay_ram_y = 970.0f;
-            global_conf.overlay_cpu_x = 10.0f;
-            global_conf.overlay_cpu_y = 990.0f;
-            global_conf.overlay_gpu_x = 10.0f;
-            global_conf.overlay_gpu_y = 1010.0f;
-            global_conf.overlay_fps_x = 10.0f;
-            global_conf.overlay_fps_y = 1030.0f;
-            global_conf.overlay_ip_x = 10.0f;
-            global_conf.overlay_ip_y = 1050.0f;
-        }
-        else if (global_conf.overlay_pos == OVERLAY_POS_TOP_RIGHT) {
-            global_conf.overlay_fps_x = 1720.0f;
-            global_conf.overlay_fps_y = 10.0f;
-            global_conf.overlay_gpu_x = 1720.0f;
-            global_conf.overlay_gpu_y = 35.0f;
-            global_conf.overlay_cpu_x = 1720.0f;
-            global_conf.overlay_cpu_y = 60.0f;
-            global_conf.overlay_ram_x = 1720.0f;
-            global_conf.overlay_ram_y = 85.0f;
-            global_conf.overlay_ip_x = 1670.0f;;
-            global_conf.overlay_ip_y = 110.0f;
-        }
-        else if (global_conf.overlay_pos == OVERLAY_POS_BOTTOM_RIGHT) {
-            global_conf.overlay_ram_x = 1720.0f;
-            global_conf.overlay_ram_y = 970.0f;
-            global_conf.overlay_cpu_x = 1720.0f;
-            global_conf.overlay_cpu_y = 990.0f;
-            global_conf.overlay_gpu_x = 1720.0f;
-            global_conf.overlay_gpu_y = 1010.0f;
-            global_conf.overlay_fps_x = 1720.0f;
-            global_conf.overlay_fps_y = 1030.0f;
-            global_conf.overlay_ip_x = 1670.0f;
-            global_conf.overlay_ip_y = 1050.0f;
-        }
-       
-        if (global_conf.overlay_cpu) {
-            RemoveGameWidget(REMOVE_CPU_OVERLAY);
-            CreateGameWidget(CREATE_CPU_OVERLAY);
-		}
-        if (global_conf.overlay_ram) {
-            RemoveGameWidget(REMOVE_RAM_OVERLAY);
-			CreateGameWidget(CREATE_RAM_OVERLAY);
-        }
-		if (global_conf.overlay_gpu) {
-			RemoveGameWidget(REMOVE_GPU_OVERLAY);
-			CreateGameWidget(CREATE_GPU_OVERLAY);
-        }
-        if (global_conf.overlay_fps) {
-            RemoveGameWidget(REMOVE_FPS_OVERLAY);
-            CreateGameWidget(CREATE_FPS_OVERLAY);
-        }
-        if (global_conf.overlay_ip) {
-            RemoveGameWidget(REMOVE_IP_OVERLAY);
-            CreateGameWidget(CREATE_IP_OVERLAY);
-		}
+        global_conf.overlay_pos = new_position;
+        apply_overlay_layout(global_conf);
+        RebuildOverlayWidgets();
     }
     else if (id == "id_enable_kstuff_on_close"){
         global_conf.enable_kstuff_on_close = atoi(value.c_str());
     }
     else if (id == "id_pause_kstuff_on_open"){
+        if (atoi(value.c_str()) != 0 &&
+            (kernel_get_fw_version() & 0xffff0000u) >= 0x11000000u) {
+            notify("Automatic kstuff pause is unavailable on FW 11.00+");
+            return oOnPress(Instance, element, e);
+        }
         global_conf.pause_kstuff_on_open = atoi(value.c_str());
     }
     else if (id == "id_pause_kstuff_on_open_secs") {
         global_conf.pause_kstuff_on_open_secs = atol(value.c_str());
-    }
-    else if (id == "id_kstuff_autoload") {
-       // if(atoi(value.c_str()) == if_exists("/user/data/etaHEN/no_kstuff")) {
-		//	return oOnPress(Instance, element, e);
-		//}
-        if(atol(value.c_str())){
-			unlink("/user/data/etaHEN/no_kstuff");
-            notify("Kstuff will be loaded on next boot");
-        }
-        else{
-            touch_file("/user/data/etaHEN/no_kstuff");
-            notify("Kstuff will NOT be loaded on next boot");
-		}
-    }
-    else if (id == "id_delete_kstuff") {
-       unlink("/user/data/etaHEN/kstuff.elf");
-	   notify("The external kstuff download has been deleted");
     }
     else if (id == "id_change_custom_pkg_path") {
 		custom_pkg_path.path = value;
@@ -1790,8 +2045,7 @@ int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
             shellui_log("kstuff_pause_opt already %s", kstuff_pause_opt ? "Enabled" : "Disabled");
             return oOnPress(Instance, element, e);
         }
-        kstuff_pause_opt = atoi(value.c_str());
-        pause_resume_kstuff((KstuffPauseStatus)kstuff_pause_opt, true);
+        pause_resume_kstuff((KstuffPauseStatus)atoi(value.c_str()), true);
             
     }
     else if (id == "id_cheats_shortcut") {
@@ -2032,10 +2286,26 @@ MonoString * CxmlUri_Hook(MonoObject * Instance, MonoString * uri) {
     return CxmlUri(Instance, uri);
   }
   std::string uri_string = Mono_to_String(uri);
+  static unsigned int icon_uri_trace_count = 0;
+  if (icon_uri_trace_count < 64) {
+    shellui_log("[Toolbox-Icon] SettingsPlugin.CxmlUri #%u uri=%s",
+                icon_uri_trace_count, uri_string.c_str());
+  }
+  ++icon_uri_trace_count;
   #if SHELL_DEBUG==1 
   shellui_log("uri_string: %s", uri_string.c_str());
   #endif
   ///shellui_log("CxmlUri_Hook: %s", uri_string.c_str());
+  if (uri_string.find("icon_setting") != std::string::npos) {
+    static constexpr const char *kEtaHENMenuIcon =
+        "/system_ex/vsh_asset/onionhen.png";
+    const bool icon_exists = if_exists(kEtaHENMenuIcon);
+    shellui_log("[Toolbox-Icon] Settings icon request redirected=%d path=%s",
+                icon_exists ? 1 : 0, kEtaHENMenuIcon);
+    if (icon_exists && Root_Domain && mono_string_new) {
+      return mono_string_new(Root_Domain, kEtaHENMenuIcon);
+    }
+  }
   if (uri_string.rfind("tex_store_icon") != std::string::npos) {
     //shellui_log("CxmlUri_Hook: Returning store icon");
     return mono_string_new(Root_Domain, "/user/data/etaHEN/assets/store.png");
@@ -2076,6 +2346,15 @@ uint64_t GetManifestResourceStream_Hook(uint64_t inst, MonoString* FileName) {
     
     std::string new_xml_string;
     std::string resourceName = Mono_to_String(FileName);
+    static unsigned int toolbox_resource_trace_count = 0;
+    const unsigned int trace_index = toolbox_resource_trace_count++;
+    if (trace_index < 128 ||
+        resourceName.find("Debug") != std::string::npos ||
+        resourceName.find("debug") != std::string::npos) {
+        shellui_log("[Toolbox-Diag] manifest request #%u: %s (expected_match=%d)",
+                    trace_index, resourceName.c_str(),
+                    resourceName == debug_settings_xml);
+    }
 
 #if SHELL_DEBUG==1 
     shellui_log("GetManifestResourceStream_Hook: %s", resourceName.c_str());
@@ -2133,6 +2412,8 @@ uint64_t GetManifestResourceStream_Hook(uint64_t inst, MonoString* FileName) {
     if (is_debug_settings) {
         LoadSettings();
         new_xml_string = global_conf.lite_mode ? dec_list_xml_str : dec_xml_str;
+        shellui_log("[Toolbox-Diag] serving toolbox XML: lite=%d bytes=%d",
+                    global_conf.lite_mode, static_cast<int>(new_xml_string.size()));
        // shellui_log("Lite mode is %s", global_conf.lite_mode ? "enabled" : "disabled");
     }
     else if (is_hb_loader){
@@ -2326,8 +2607,17 @@ int OnPreCreate_Hook(MonoObject* Instance, MonoObject* element) {
     else if (id == "id_overlay_gpu") {
 		s_MonoText = mono_string_new(Root_Domain, global_conf.overlay_gpu ? "1" : "0");
     }
-    else if (id == "id_overlay_fps") {
-		s_MonoText = mono_string_new(Root_Domain, global_conf.overlay_fps ? "1" : "0");
+    else if (id == "id_overlay_cpu_temp") {
+        s_MonoText = mono_string_new(Root_Domain, global_conf.overlay_cpu_temp ? "1" : "0");
+    }
+    else if (id == "id_overlay_gpu_temp") {
+        s_MonoText = mono_string_new(Root_Domain, global_conf.overlay_gpu_temp ? "1" : "0");
+    }
+    else if (id == "id_overlay_fan_speed") {
+        s_MonoText = mono_string_new(Root_Domain, global_conf.overlay_fan_speed ? "1" : "0");
+    }
+    else if (id == "id_overlay_fps_style") {
+		s_MonoText = mono_string_new(Root_Domain, std::to_string(global_conf.overlay_fps_style).c_str());
     }
 	else if (id == "id_overlay_ip") {
         s_MonoText = mono_string_new(Root_Domain, global_conf.overlay_ip ? "1" : "0");
@@ -2343,9 +2633,6 @@ int OnPreCreate_Hook(MonoObject* Instance, MonoObject* element) {
 	}
     else if (id == "id_overlay_ram") {
 		s_MonoText = mono_string_new(Root_Domain, global_conf.overlay_ram ? "1" : "0");
-    }
-    else if (id == "id_kstuff_autoload") {
-		s_MonoText = mono_string_new(Root_Domain, !if_exists("/user/data/etaHEN/no_kstuff") ? "1" : "0");
     }
     else if (id == "id_enable_kstuff_on_close") {
         s_MonoText = mono_string_new(Root_Domain, global_conf.enable_kstuff_on_close ? "1" : "0");
@@ -2540,10 +2827,19 @@ bool handle_uri_boot_common(MonoString* uri, int opt, MonoString* titleIdForBoot
         
         return true; // Signal to redirect
     }
+    else if (uri_string == "OnionHEN?NavUI=1" ||
+             uri_string == "OnionHEN?NavUI") {
+      shellui_log("[HomeUI-Shortcut] opening etaHEN-NG Toolbox");
+      return true;
+    }
 
     return false; // No redirect needed
   }
   
+  namespace {
+  std::string rewrite_debug_settings_route(const std::string& uri);
+  }
+
   bool uri_boot_hook(MonoString* uri, int opt, MonoString* titleIdForBootAction) {
     if(handle_uri_boot_common(uri, opt, titleIdForBootAction)) {
         if(global_conf.lite_mode) {
@@ -2556,11 +2852,19 @@ bool handle_uri_boot_common(MonoString* uri, int opt, MonoString* titleIdForBoot
         if(uri_string == "etaHEN?Dump") {
           return boot_orig(mono_string_new(Root_Domain, "pshomeui:navigateToHome?bootCondition=psButton"),  opt, titleIdForBootAction);
         }
-      // Redirect to debug settings
-      return boot_orig(mono_string_new(Root_Domain, "pssettings:play?mode=settings&function=debug_settings"), opt, titleIdForBootAction);
+      // Redirect to the legacy Toolbox host on firmware with the RN settings route.
+      const char* settings_uri = uses_old_debug_settings_route
+          ? "pssettings:play?mode=settings&function=debug_settings_old"
+          : "pssettings:play?mode=settings&function=debug_settings";
+      return boot_orig(mono_string_new(Root_Domain, settings_uri), opt, titleIdForBootAction);
     }
     
-    return boot_orig(uri, opt, titleIdForBootAction);
+    const std::string original_uri = Mono_to_String(uri);
+    const std::string rewritten_uri = rewrite_debug_settings_route(original_uri);
+    return boot_orig(rewritten_uri == original_uri
+        ? uri
+        : mono_string_new(Root_Domain, rewritten_uri.c_str()),
+        opt, titleIdForBootAction);
   }
   
   bool uri_boot_hook_2(MonoString* uri, int opt) {
@@ -2580,10 +2884,163 @@ bool handle_uri_boot_common(MonoString* uri, int opt, MonoString* titleIdForBoot
         return boot_orig_2(mono_string_new(Root_Domain, "pshomeui:navigateToHome?bootCondition=psButton"),  opt);
       }
 
-      return boot_orig_2(mono_string_new(Root_Domain, "pssettings:play?function=debug_settings"),  opt);
+      const char* settings_uri = uses_old_debug_settings_route
+          ? "pssettings:play?function=debug_settings_old"
+          : "pssettings:play?function=debug_settings";
+      return boot_orig_2(mono_string_new(Root_Domain, settings_uri), opt);
     }
     
-    return boot_orig_2(uri, opt);
+    const std::string original_uri = Mono_to_String(uri);
+    const std::string rewritten_uri = rewrite_debug_settings_route(original_uri);
+    return boot_orig_2(rewritten_uri == original_uri
+        ? uri
+        : mono_string_new(Root_Domain, rewritten_uri.c_str()),
+        opt);
+  }
+
+  namespace {
+  constexpr auto kLegacyDebugSettingsDebounce = std::chrono::milliseconds(750);
+  std::chrono::steady_clock::time_point last_legacy_debug_settings_navigation{};
+
+  bool should_debounce_legacy_debug_settings_navigation() {
+    const auto now = std::chrono::steady_clock::now();
+    if (last_legacy_debug_settings_navigation.time_since_epoch().count() != 0 &&
+        now - last_legacy_debug_settings_navigation < kLegacyDebugSettingsDebounce) {
+      return true;
+    }
+    last_legacy_debug_settings_navigation = now;
+    return false;
+  }
+
+  std::string object_as_managed_string(MonoObject* object) {
+    if (!object || !mono_object_get_class) {
+      return {};
+    }
+
+    MonoClass* klass = mono_object_get_class(object);
+    MonoString* value = klass ? Invoke<MonoString*>(nullptr, klass, object, "ToString") : nullptr;
+    return value ? Mono_to_String(value) : std::string{};
+  }
+
+  // kadorna1: rewrite only the exact function query parameter; keep unrelated
+  // values, fragments, and already-legacy routes untouched.
+  std::string rewrite_debug_settings_route(const std::string& uri) {
+    if (!uses_old_debug_settings_route) {
+      return uri;
+    }
+
+    const size_t query_begin = uri.find('?');
+    if (query_begin == std::string::npos) {
+      return uri;
+    }
+
+    const size_t fragment_begin = uri.find('#', query_begin + 1);
+    const size_t query_end = fragment_begin == std::string::npos
+        ? uri.size()
+        : fragment_begin;
+    size_t part_begin = query_begin + 1;
+    while (part_begin <= query_end) {
+      size_t part_end = uri.find('&', part_begin);
+      if (part_end == std::string::npos || part_end > query_end) {
+        part_end = query_end;
+      }
+
+      const size_t equals = uri.find('=', part_begin);
+      if (equals != std::string::npos && equals < part_end &&
+          uri.compare(part_begin, equals - part_begin, "function") == 0 &&
+          uri.compare(equals + 1, part_end - equals - 1, "debug_settings") == 0) {
+        std::string rewritten = uri;
+        rewritten.replace(equals + 1, part_end - equals - 1, "debug_settings_old");
+        return rewritten;
+      }
+
+      if (part_end == query_end) {
+        break;
+      }
+      part_begin = part_end + 1;
+    }
+
+    return uri;
+  }
+
+  bool open_legacy_debug_settings(const char* source) {
+    if (should_debounce_legacy_debug_settings_navigation()) {
+      shellui_log("[DBG-NAV] duplicate legacy Toolbox route suppressed (%s)", source);
+      return true;
+    }
+
+    MonoString* uri = mono_string_new
+        ? mono_string_new(Root_Domain, "pssettings:play?function=debug_settings_old")
+        : nullptr;
+    bool result = false;
+    if (uri && boot_orig) {
+      result = boot_orig(uri, 0, nullptr);
+    } else if (uri && boot_orig_2) {
+      result = boot_orig_2(uri, 0);
+    }
+
+    shellui_log("[DBG-NAV] native DebugSettings -> legacy Toolbox via %s: ret=%d boot3=%d boot2=%d",
+                source, result ? 1 : 0, boot_orig != nullptr, boot_orig_2 != nullptr);
+    if (!result) {
+      last_legacy_debug_settings_navigation = {};
+    }
+    return result;
+  }
+  } // namespace
+
+  void DebugSettings_GetModel_Hook(MonoObject* instance, MonoObject* param,
+                                   MonoObject* promise) {
+    if (!uses_old_debug_settings_route) {
+      if (DebugSettings_GetModel_orig) {
+        DebugSettings_GetModel_orig(instance, param, promise);
+      }
+      return;
+    }
+
+    std::string param_text = object_as_managed_string(param);
+    std::string page_id;
+    if (param && mono_object_get_class && mono_string_new) {
+      MonoClass* param_class = mono_object_get_class(param);
+      MonoString* page_key = mono_string_new(Root_Domain, "pageId");
+      MonoObject* page_value = param_class && page_key
+          ? Invoke<MonoObject*>(nullptr, param_class, param, "GetValue", page_key)
+          : nullptr;
+      page_id = object_as_managed_string(page_value);
+    }
+
+    shellui_log("[DBG-GETMODEL] pageId=%s param=%s",
+                page_id.empty() ? "<empty>" : page_id.c_str(),
+                param_text.empty() ? "<empty>" : param_text.c_str());
+
+    if (page_id == "id_debug_settings" ||
+        param_text.find("id_debug_settings") != std::string::npos) {
+      open_legacy_debug_settings("GetModel");
+      return;
+    }
+
+    if (DebugSettings_GetModel_orig) {
+      DebugSettings_GetModel_orig(instance, param, promise);
+    }
+  }
+
+  void ReactNavigatorManager_UpdateNavigationState_Hook(MonoObject* instance,
+                                                         MonoObject* state) {
+    const std::string state_text = object_as_managed_string(state);
+    const bool native_debug_settings_state =
+        state_text.find("DebugSettingsScreen") != std::string::npos ||
+        state_text.find("ps5:settings:debug settings") != std::string::npos;
+    if (uses_old_debug_settings_route && native_debug_settings_state &&
+        state_text.find("DebugSettingsOldScreen") == std::string::npos &&
+        state_text.find("ps5:settings:debug settings old") == std::string::npos) {
+      shellui_log("[DBG-NAV] intercept native DebugSettingsScreen state: %s",
+                  state_text.c_str());
+      open_legacy_debug_settings("UpdateNavigationState");
+      return;
+    }
+
+    if (ReactNavigatorManager_UpdateNavigationState_orig) {
+      ReactNavigatorManager_UpdateNavigationState_orig(instance, state);
+    }
   }
 
   GamePadData GetData_hook(int deviceIndex) {

@@ -1,0 +1,43 @@
+# etaHEN-NG 2.5C - Stable
+
+etaHEN-NG 2.5C builds on the [etaHEN/etaHEN 2.5B source](https://github.com/etaHEN/etaHEN), the parent of this fork. It keeps the inherited etaHEN Toolbox and services while maintaining the kstuff-ng integration, firmware-aware ShellUI port, and overlay work in this fork.
+
+## Changes compared with the etaHEN parent
+
+| Area | etaHEN parent | etaHEN-NG 2.5C |
+|---|---|---|
+| Fake package support | Legacy embedded kstuff-lite path | Pins upstream kstuff-ng v1.04 and loads the bundled build through the first-hop ELF loader. |
+| Startup | Legacy spawn assumptions | Verifies child initialization, kstuff readiness and firmware, then starts the Utility and main daemon through the first-hop loader. |
+| Firmware handling | Existing offsets and ShellUI routes | Exact firmware profile gate through 13.60, updated userland and ShellUI routes, and guarded legacy patches. |
+| Debug Settings | Stock menu route and label | Firmware-fingerprinted Toolbox label, route and icon handling on supported firmware. |
+| Home screen | No etaHEN-NG shortcut | Firmware-profiled top-navigation shortcut and selected-state icon handling. |
+| Game overlay | etaHEN sensor rows | Off/etaHEN/OnionHEN FPS style, Top Center position, independent CPU/GPU temperature toggles, fan duty toggle, and matching stacked or horizontal layout. |
+| Project identity | etaHEN branding | etaHEN-NG icon and launcher artwork, 2.5C post-load toast, and kadorna1 contributor credit. |
+
+## etaHEN-NG patches by kadorna1
+
+- Replaced the active embedded kstuff-lite path with upstream kstuff-ng v1.04 at commit `81264f45cf0fe1cb920710e143f39dd968db46ea`. Removed unused legacy kstuff-lite payloads and the unreferenced kstuff archive from the source tree.
+- Removed the obsolete Toolbox action that downloaded non-NG kstuff and claimed to replace the startup payload. Its IPC command number remains reserved, but new etaHEN-NG builds reject the operation.
+- Added build-time kstuff-ng readiness reporting and firmware security-flag handling. The bootstrapper requires a live child PID, matching firmware code, a successful capability probe, and a READY status before it starts etaHEN services.
+- Changed service startup to load kstuff-ng, Utility, and the main daemon through the first-hop `elfldr` at port 9021, and wait for each service to appear. Startup stops on an explicit kstuff error, firmware mismatch, failed capability probe, timeout, or already-active kstuff conflict.
+- Added the exact firmware profile gate and consistency checks for etaHEN's userland offsets, kstuff-ng offset dispatch, and status handshake. The kstuff-ng offset tables extend beyond etaHEN-NG's supported userland profile set; the project claims support only through 13.60.
+- Ported the private-stack remote-call and wait-for-SIGTRAP ShellUI injection sequence from kadorna1's OnionHEN-NG fork. Added checks around ELF loading, argument setup, memory protection and copy operations, and thread creation.
+- Added firmware-fingerprinted Debug Settings routing, Toolbox row labeling, and Settings icon redirection. The HomeUI top-navigation shortcut uses firmware-specific profiles and keeps the custom icon visible in its selected state.
+- Added the OnionHEN horizontal overlay and FPS sample integration alongside etaHEN's stacked style. The selector switches Off/etaHEN/OnionHEN; layout and position updates rebuild the overlay immediately. etaHEN style falls back to the native FPS sampler when its PS4 BC feed is unavailable.
+- Fixed FPS sample publication and reading: the sample writer keeps its sequence marked in progress until the record is complete, reader status identifies missing or invalid samples, and native titles use the native sampler without a second BC hook.
+- Added Game Overlay Menu toggles for CPU temperature, GPU temperature, and current fan duty. CPU/GPU temperature visibility is independent from CPU/GPU usage. The fan value converts the Q10 duty reading to percent and does not claim RPM.
+- Kept ShellUI persistent-data access in its `/user/data` sandbox view and privileged bootstrapper paths in `/data`. The bootstrapper refreshes launcher artwork for the Settings and HomeUI paths.
+- Updated the project version to 2.5C, the About page, the post-load welcome toast, source README, root README, build notes, and third-party source inventory. The welcome toast retains its text and credits `LM & kadorna1`.
+- Changed tag publishing to build from the merged main commit and create a stable GitHub release with the ELF, checksums, build information, README, build notes, and third-party notices.
+
+## Compatibility and validation
+
+- etaHEN-NG requires an exact supported firmware profile. The source-backed etaHEN userland profile set ends at 13.60.
+- kstuff-ng v1.04 contains kernel offset tables for more firmware versions; their presence does not establish etaHEN-NG support above 13.60.
+- The default kstuff-ng build keeps optional 14.x FPKG profiles disabled.
+- Existing hardware validation covers the prior build's startup, Toolbox, FPS style selection, game launch, and Rest Mode. The new 2.5C sensor toggles have not yet been independently confirmed on console hardware.
+- GitHub Actions verifies the pinned inputs and builds/checksums the release artifacts. CI does not simulate a PS5 console.
+
+## Attribution
+
+etaHEN-NG is a fork of [etaHEN/etaHEN](https://github.com/etaHEN/etaHEN). OnionHEN-derived adaptations use [kadorna1/onionHEN-NG](https://github.com/kadorna1/onionHEN-NG), whose parent is [aydencharles/onionHEN](https://github.com/aydencharles/onionHEN). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for component owners and retained license notices.

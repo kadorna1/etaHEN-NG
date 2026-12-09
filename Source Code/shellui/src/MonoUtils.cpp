@@ -579,9 +579,13 @@ bool LoadSettings()
 	  const char* overlay_ram = ini_parser_get(&parser, "Settings.overlay_ram", "1");
 	  const char* overlay_cpu = ini_parser_get(&parser, "Settings.overlay_cpu", "1");
 	  const char* overlay_gpu = ini_parser_get(&parser, "Settings.overlay_gpu", "1");
+	  const char* overlay_cpu_temp = ini_parser_get(&parser, "Settings.overlay_cpu_temp", overlay_cpu ? overlay_cpu : "1");
+	  const char* overlay_gpu_temp = ini_parser_get(&parser, "Settings.overlay_gpu_temp", overlay_gpu ? overlay_gpu : "1");
+	  const char* overlay_fan_speed = ini_parser_get(&parser, "Settings.overlay_fan_speed", "0");
 	  const char* overlay_fps = ini_parser_get(&parser, "Settings.overlay_fps", "0");
+	  const char* overlay_fps_style = ini_parser_get(&parser, "Settings.overlay_fps_style", "");
 	  const char* overlay_ip = ini_parser_get(&parser, "Settings.overlay_ip", "0");
-	  const char* overlay_position = ini_parser_get(&parser, "Settings.Overlay_pos", "0"); // 0: Top-Left, 1: Top-Right, 2: Bottom-Left, 3: Bottom-Right
+	  const char* overlay_position = ini_parser_get(&parser, "Settings.Overlay_pos", "0"); // 0: Top-Left, 1: Top-Right, 2: Bottom-Left, 3: Bottom-Right, 4: Top-Center
 	  const char* overlay_kstuff = ini_parser_get(&parser, "Settings.overlay_kstuff", "0");
     const char* enable_kstuff_on_close = ini_parser_get(&parser, "Settings.enable_kstuff_on_close", "0");
     const char* id_pause_kstuff_on_open = ini_parser_get(&parser, "Settings.pause_kstuff_on_open", "0");
@@ -593,6 +597,10 @@ bool LoadSettings()
     // Check if the strings are not nullptr before converting
     global_conf.enable_kstuff_on_close = enable_kstuff_on_close ? atoi(enable_kstuff_on_close) : 0;
     global_conf.pause_kstuff_on_open = id_pause_kstuff_on_open ? atoi(id_pause_kstuff_on_open) : 0;
+    if (uses_old_debug_settings_route && global_conf.pause_kstuff_on_open) {
+      shellui_log("Disabling legacy auto-pause setting on firmware with kstuff-ng");
+      global_conf.pause_kstuff_on_open = false;
+    }
     global_conf.pause_kstuff_on_open_secs = id_pause_kstuff_on_open_secs ? atoi(id_pause_kstuff_on_open_secs) : 10;
     global_conf.enable_fan_speed = enable_fan_speed ? atoi(enable_fan_speed) : 0;
 	  global_conf.overlay_kstuff = overlay_kstuff ? atoi(overlay_kstuff) : 0;
@@ -621,10 +629,28 @@ bool LoadSettings()
 	global_conf.overlay_ram = overlay_ram ? atoi(overlay_ram) : 1;
 	global_conf.overlay_cpu = overlay_cpu ? atoi(overlay_cpu) : 1;
 	global_conf.overlay_gpu = overlay_gpu ? atoi(overlay_gpu) : 1;
-	global_conf.overlay_fps = overlay_fps ? atoi(overlay_fps) : 0;
-  if (global_conf.overlay_fps ){
-      touch_file("/system_tmp/fps_enabled");
-  }
+	global_conf.overlay_cpu_temp = overlay_cpu_temp ? atoi(overlay_cpu_temp) : global_conf.overlay_cpu;
+	global_conf.overlay_gpu_temp = overlay_gpu_temp ? atoi(overlay_gpu_temp) : global_conf.overlay_gpu;
+	global_conf.overlay_fan_speed = overlay_fan_speed ? atoi(overlay_fan_speed) : 0;
+	global_conf.overlay_fps_style = overlay_fps_style && overlay_fps_style[0]
+	  ? atoi(overlay_fps_style) : (overlay_fps && atoi(overlay_fps) ? 1 : 0);
+	if (global_conf.overlay_fps_style < 0 || global_conf.overlay_fps_style > 2)
+	  global_conf.overlay_fps_style = 0;
+	global_conf.overlay_fps = global_conf.overlay_fps_style != 0;
+	if (global_conf.overlay_fps_style == 1) {
+	  touch_file("/system_tmp/fps_enabled");
+	} else {
+	  unlink("/system_tmp/fps_enabled");
+	}
+	if (global_conf.overlay_fps_style == 2) {
+	  touch_file("/system_tmp/onionhen_fps_enabled");
+	} else {
+	  unlink("/system_tmp/onionhen_fps_enabled");
+	}
+	shellui_log("[FPS] loaded style=%d eta_marker=%d onion_marker=%d",
+	            global_conf.overlay_fps_style,
+	            if_exists("/system_tmp/fps_enabled") ? 1 : 0,
+	            if_exists("/system_tmp/onionhen_fps_enabled") ? 1 : 0);
 	global_conf.overlay_ip = overlay_ip ? atoi(overlay_ip) : 0;
 
     //apply ovelay pos  values
@@ -641,62 +667,12 @@ bool LoadSettings()
     global_conf.games_shortcut_opt = games_shortcut_opt ? (Games_Shortcut)atoi(games_shortcut_opt) : GAMES_SC_OFF;
     global_conf.kstuff_shortcut_opt = kstuff_shortcut_opt ? (Kstuff_Shortcut)atoi(kstuff_shortcut_opt) : KSTUFF_SC_OFF;
 
-    global_conf.overlay_pos = overlay_position ? (overlay_positions)atoi(overlay_position) : OVERLAY_POS_TOP_LEFT;
-
-
-
-    if (global_conf.overlay_pos == OVERLAY_POS_TOP_LEFT) {
-        global_conf.overlay_fps_x = 10.0f;
-        global_conf.overlay_fps_y = 10.0f;
-
-        global_conf.overlay_gpu_x = 10.0f;
-        global_conf.overlay_gpu_y = 35.0f;
-
-        global_conf.overlay_cpu_x = 10.0f;
-        global_conf.overlay_cpu_y = 60.0f;
-
-        global_conf.overlay_ram_x = 10.0f;
-        global_conf.overlay_ram_y = 85.0f;
-
-        global_conf.overlay_ip_x = 10.0f;
-        global_conf.overlay_ip_y = 110.0f;
-    }
-    else if (global_conf.overlay_pos == OVERLAY_POS_BOTTOM_LEFT) {
-        global_conf.overlay_ram_x = 10.0f;
-        global_conf.overlay_ram_y = 970.0f;
-        global_conf.overlay_cpu_x = 10.0f;
-        global_conf.overlay_cpu_y = 990.0f;
-        global_conf.overlay_gpu_x = 10.0f;
-        global_conf.overlay_gpu_y = 1010.0f;
-        global_conf.overlay_fps_x = 10.0f;
-        global_conf.overlay_fps_y = 1030.0f;
-        global_conf.overlay_ip_x = 10.0f;
-        global_conf.overlay_ip_y = 1050.0f;
-    }
-    else if (global_conf.overlay_pos == OVERLAY_POS_TOP_RIGHT) {
-        global_conf.overlay_fps_x = 1720.0f;
-        global_conf.overlay_fps_y = 10.0f;
-        global_conf.overlay_gpu_x = 1720.0f;
-        global_conf.overlay_gpu_y = 35.0f;
-        global_conf.overlay_cpu_x = 1720.0f;
-        global_conf.overlay_cpu_y = 60.0f;
-        global_conf.overlay_ram_x = 1720.0f;
-        global_conf.overlay_ram_y = 85.0f;
-        global_conf.overlay_ip_x = 1670.0f;
-        global_conf.overlay_ip_y = 110.0f;
-    }
-    else if (global_conf.overlay_pos == OVERLAY_POS_BOTTOM_RIGHT) {
-        global_conf.overlay_ram_x = 1720.0f;
-        global_conf.overlay_ram_y = 970.0f;
-        global_conf.overlay_cpu_x = 1720.0f;
-        global_conf.overlay_cpu_y = 990.0f;
-        global_conf.overlay_gpu_x = 1720.0f;
-        global_conf.overlay_gpu_y = 1010.0f;
-        global_conf.overlay_fps_x = 1720.0f;
-        global_conf.overlay_fps_y = 1030.0f;
-        global_conf.overlay_ip_x = 1670.0f;
-        global_conf.overlay_ip_y = 1050.0f;
-    }
+    int overlay_position_value = overlay_position ? atoi(overlay_position) : 0;
+    if (overlay_position_value < OVERLAY_POS_TOP_LEFT ||
+        overlay_position_value > OVERLAY_POS_TOP_CENTER)
+        overlay_position_value = OVERLAY_POS_TOP_LEFT;
+    global_conf.overlay_pos = static_cast<overlay_positions>(overlay_position_value);
+    apply_overlay_layout(global_conf);
 
 
     // global_conf.FTP = FTP;
@@ -737,7 +713,11 @@ bool SaveSettings()
   buff += "overlay_ram=" + std::to_string(global_conf.overlay_ram) + "\n";
   buff += "overlay_cpu=" + std::to_string(global_conf.overlay_cpu) + "\n";
   buff += "overlay_gpu=" + std::to_string(global_conf.overlay_gpu) + "\n";
+  buff += "overlay_cpu_temp=" + std::to_string(global_conf.overlay_cpu_temp) + "\n";
+  buff += "overlay_gpu_temp=" + std::to_string(global_conf.overlay_gpu_temp) + "\n";
+  buff += "overlay_fan_speed=" + std::to_string(global_conf.overlay_fan_speed) + "\n";
   buff += "overlay_fps=" + std::to_string(global_conf.overlay_fps) + "\n";
+  buff += "overlay_fps_style=" + std::to_string(global_conf.overlay_fps_style) + "\n";
   buff += "overlay_ip=" + std::to_string(global_conf.overlay_ip) + "\n";
   buff += "overlay_kstuff=" + std::to_string(global_conf.overlay_kstuff) + "\n";
   buff += "enable_kstuff_on_close=" + std::to_string(global_conf.enable_kstuff_on_close) + "\n";
@@ -1281,7 +1261,7 @@ bool Get_Running_App_TID(std::string &title_id, int &BigAppid)
 bool touch_file(const char *destfile)
 {
 	int fd = open(destfile, O_WRONLY | O_CREAT | O_TRUNC, 0777);
-	if (fd > 0)
+	if (fd >= 0)
 	{
 		close(fd);
 		return true;

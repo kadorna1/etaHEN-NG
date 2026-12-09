@@ -84,6 +84,7 @@ enum RemoveWidget {
 enum CreateWidget {
     CREATE_GPU_OVERLAY,
     CREATE_CPU_OVERLAY,
+    CREATE_FAN_OVERLAY,
     CREATE_RAM_OVERLAY,
     CREATE_FPS_OVERLAY,
     CREATE_IP_OVERLAY,
@@ -101,6 +102,8 @@ struct WidgetConfig {
 
 void RemoveGameWidget(RemoveWidget widget);
 void CreateGameWidget(CreateWidget widget);
+void CreateOverlayWidgets();
+void RebuildOverlayWidgets();
 
 struct LaunchAppParam
 {
@@ -191,7 +194,8 @@ enum Cheats_Shortcut{
     OVERLAY_POS_TOP_LEFT = 0,
     OVERLAY_POS_TOP_RIGHT,
     OVERLAY_POS_BOTTOM_LEFT,
-    OVERLAY_POS_BOTTOM_RIGHT
+    OVERLAY_POS_BOTTOM_RIGHT,
+    OVERLAY_POS_TOP_CENTER
  };
 
  enum cheats_repo_source{
@@ -224,8 +228,12 @@ typedef struct etaHENSettings_t
     bool auto_eject_disc = false;
     bool overlay_gpu = true;
     bool overlay_cpu = true;
+	bool overlay_gpu_temp = true;
+	bool overlay_cpu_temp = true;
+	bool overlay_fan_speed = false;
 	bool overlay_ram = true;
     bool overlay_fps = false;
+    int overlay_fps_style = 0; // 0: off, 1: etaHEN, 2: OnionHEN
     bool overlay_ip = false;
     bool overlay_kstuff = false;
     bool overlay_kstuff_active = false;
@@ -263,10 +271,59 @@ typedef struct etaHENSettings_t
 	float overlay_ip_x = 10.0f;
 	float overlay_ip_y = 110.0f;
 
-    overlay_positions overlay_pos = OVERLAY_POS_TOP_LEFT; //0=top left, 1=top right, 2=bottom left, 3=bottom right
+	float overlay_fan_x = 10.0f;
+	float overlay_fan_y = 82.0f;
+
+    overlay_positions overlay_pos = OVERLAY_POS_TOP_LEFT; //0=top left, 1=top right, 2=bottom left, 3=bottom right, 4=top center
     cheats_repo_source selected_cheats_repo = CHEATS_REPO_ETAHEN;
 
 } etaHENSettings;
+
+inline void apply_overlay_layout(etaHENSettings &settings) {
+    switch (settings.overlay_pos) {
+    case OVERLAY_POS_TOP_RIGHT:
+        settings.overlay_fps_x = 1720.0f; settings.overlay_fps_y = 10.0f;
+        settings.overlay_gpu_x = 1720.0f; settings.overlay_gpu_y = 34.0f;
+        settings.overlay_cpu_x = 1720.0f; settings.overlay_cpu_y = 58.0f;
+        settings.overlay_fan_x = 1720.0f; settings.overlay_fan_y = 82.0f;
+        settings.overlay_ram_x = 1720.0f; settings.overlay_ram_y = 106.0f;
+        settings.overlay_ip_x = 1670.0f; settings.overlay_ip_y = 130.0f;
+        break;
+    case OVERLAY_POS_BOTTOM_LEFT:
+        settings.overlay_ram_x = 10.0f; settings.overlay_ram_y = 936.0f;
+        settings.overlay_cpu_x = 10.0f; settings.overlay_cpu_y = 960.0f;
+        settings.overlay_gpu_x = 10.0f; settings.overlay_gpu_y = 984.0f;
+        settings.overlay_fan_x = 10.0f; settings.overlay_fan_y = 1008.0f;
+        settings.overlay_fps_x = 10.0f; settings.overlay_fps_y = 1032.0f;
+        settings.overlay_ip_x = 10.0f; settings.overlay_ip_y = 1056.0f;
+        break;
+    case OVERLAY_POS_BOTTOM_RIGHT:
+        settings.overlay_ram_x = 1720.0f; settings.overlay_ram_y = 936.0f;
+        settings.overlay_cpu_x = 1720.0f; settings.overlay_cpu_y = 960.0f;
+        settings.overlay_gpu_x = 1720.0f; settings.overlay_gpu_y = 984.0f;
+        settings.overlay_fan_x = 1720.0f; settings.overlay_fan_y = 1008.0f;
+        settings.overlay_fps_x = 1720.0f; settings.overlay_fps_y = 1032.0f;
+        settings.overlay_ip_x = 1670.0f; settings.overlay_ip_y = 1056.0f;
+        break;
+    case OVERLAY_POS_TOP_CENTER:
+        settings.overlay_fps_x = 905.0f; settings.overlay_fps_y = 10.0f;
+        settings.overlay_gpu_x = 880.0f; settings.overlay_gpu_y = 34.0f;
+        settings.overlay_cpu_x = 880.0f; settings.overlay_cpu_y = 58.0f;
+        settings.overlay_fan_x = 880.0f; settings.overlay_fan_y = 82.0f;
+        settings.overlay_ram_x = 890.0f; settings.overlay_ram_y = 106.0f;
+        settings.overlay_ip_x = 845.0f; settings.overlay_ip_y = 130.0f;
+        break;
+    case OVERLAY_POS_TOP_LEFT:
+    default:
+        settings.overlay_fps_x = 10.0f; settings.overlay_fps_y = 10.0f;
+        settings.overlay_gpu_x = 10.0f; settings.overlay_gpu_y = 34.0f;
+        settings.overlay_cpu_x = 10.0f; settings.overlay_cpu_y = 58.0f;
+        settings.overlay_fan_x = 10.0f; settings.overlay_fan_y = 82.0f;
+        settings.overlay_ram_x = 10.0f; settings.overlay_ram_y = 106.0f;
+        settings.overlay_ip_x = 10.0f; settings.overlay_ip_y = 130.0f;
+        break;
+    }
+}
 
 
 extern etaHENSettings global_conf;
@@ -580,6 +637,9 @@ extern int (*GetHwModelName)(MonoArray* serial);
 extern int (*PupExpirationGetStatus)(PupStatus& status, uint32_t& time);
 extern bool (*boot_orig)(MonoString* uri, int opt, MonoString* titleIdForBootAction);
 extern bool (*boot_orig_2)(MonoString* uri, int opt);
+extern bool uses_old_debug_settings_route;
+extern void (*DebugSettings_GetModel_orig)(MonoObject* instance, MonoObject* param, MonoObject* promise);
+extern void (*ReactNavigatorManager_UpdateNavigationState_orig)(MonoObject* instance, MonoObject* state);
 extern GamePadData (*GetData)(int deviceIndex);
 extern void(*CallDecrypt_orig)(unsigned char* bundleData, int bundleOffset, int bundleSize, int* payloadOffset, int* realPayloadSize);
 extern MonoString *(*oGetString)(MonoObject *Instance, MonoString *str);
@@ -610,6 +670,7 @@ extern  std::string remote_play_xml;
 extern  bool is_game_open;
 extern  bool is_current_game_open;
 extern MonoImage* pui_img;
+void Install_Launcher_Icon_Focus_Hook(MonoImage *react_pui_image);
 extern MonoImage* AppSystem_img;
 extern MonoObject* Game;
 
@@ -644,6 +705,8 @@ int Launch_FG_Game(const char *path, const char* title_id, const char* title);
 void CallDecrypt(unsigned char* bundleData, int bundleOffset, int bundleSize,  int* payloadOffset, int* realPayloadSize);
 bool uri_boot_hook(MonoString* uri, int opt, MonoString* titleIdForBootAction);
 bool uri_boot_hook_2(MonoString* uri, int opt);
+void DebugSettings_GetModel_Hook(MonoObject* instance, MonoObject* param, MonoObject* promise);
+void ReactNavigatorManager_UpdateNavigationState_Hook(MonoObject* instance, MonoObject* state);
 GamePadData GetData_hook(int deviceIndex);
 void OnShareButton(MonoObject * data);
 void CaptureScreen_old(MonoObject*  inst, int userId, long deviceId, int capType, MonoObject* capInfo);
