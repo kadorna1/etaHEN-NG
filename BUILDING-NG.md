@@ -87,6 +87,10 @@ readiness before scanning marked `.auto_start` payloads. On kstuff-ng firmware,
 autoloaded ELFs and wrapped `.plugin` payloads are sent through the same
 first-hop loader as the bundled services. A missing signal, stopped daemon, or
 failed kstuff recheck skips autoload. The 2.5C stable tag predates this fix.
+The privileged scanner checks `/data/etaHEN/plugins` and
+`/data/etaHEN/payloads` (where the bootstrapper creates its default folders)
+before the older `/user/data` fallback. ShellUI creates `.auto_start` markers
+through its `/user/data` sandbox view of those folders.
 
 The kstuff-ng build patch uses `kernel_copyin` for security-flag writes below
 firmware 7.00 and `kernel_iommu_copyin` from 7.00 onward. Firmware 13.60 uses

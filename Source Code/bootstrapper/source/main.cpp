@@ -971,13 +971,15 @@ char **find_plugin_files() {
     // Plugin directories
     "/mnt/usb0/etahen/plugins", "/mnt/usb0/etaHEN/plugins",
     "/mnt/usb1/etahen/plugins", "/mnt/usb2/etahen/plugins",
-    "/mnt/usb3/etahen/plugins", "/user/data/etaHEN/plugins",
+    "/mnt/usb3/etahen/plugins", "/data/etaHEN/plugins",
+    "/data/etahen/plugins", "/user/data/etaHEN/plugins",
     "/user/data/etahen/plugins",
     
     // Payload directories
     "/mnt/usb0/etahen/payloads", "/mnt/usb0/etaHEN/payloads",
     "/mnt/usb1/etahen/payloads", "/mnt/usb2/etahen/payloads",
-    "/mnt/usb3/etahen/payloads", "/user/data/etaHEN/payloads",
+    "/mnt/usb3/etahen/payloads", "/data/etaHEN/payloads",
+    "/data/etahen/payloads", "/user/data/etaHEN/payloads",
     "/user/data/etahen/payloads"
 };
 
@@ -995,13 +997,18 @@ char **find_plugin_files() {
       struct dirent *entry;
       while ((entry = readdir(dir)) != NULL) {
         (void)memset(full_path, 0, sizeof(full_path));
-        if (entry->d_type == DT_REG) { // Regular file
+        snprintf(full_path, sizeof(full_path), "%s/%s", base_dirs[i],
+                 entry->d_name);
+        bool regular_file = entry->d_type == DT_REG;
+        if (entry->d_type == DT_UNKNOWN) {
+          struct stat entry_stat;
+          regular_file = stat(full_path, &entry_stat) == 0 &&
+                         S_ISREG(entry_stat.st_mode);
+        }
+        if (regular_file) {
           const char *ext = strrchr(entry->d_name, '.');
           if (ext && (strcmp(ext, ".plugin") == 0 || strcmp(ext, ".elf") == 0)) {
             bool skip = false;
-            // Construct full path
-            snprintf(full_path, sizeof(full_path), "%s/%s", base_dirs[i],
-                     entry->d_name);
             snprintf(auto_start_path, sizeof(auto_start_path),
                      "%s/%s.auto_start", base_dirs[i], entry->d_name);
 
