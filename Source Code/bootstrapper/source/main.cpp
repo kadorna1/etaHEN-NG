@@ -70,8 +70,6 @@ along with this program; see the file COPYING. If not, see
  extern uint8_t kstuff_start[];
  extern const unsigned int kstuff_size;
 
- extern uint8_t fps_prx_start[];
- extern const unsigned int fps_prx_size;
 
 int sceNotificationSend(int userId, bool isLogged, const char* payload);
  }
@@ -338,20 +336,6 @@ static void cleanup(void);
     }
     close(fd);
 #endif
-#if 0
-   /// if (!if_exists("/data/etaHEN/fps.prx")) {
-        int fd = open("/data/etaHEN/fps.prx", O_WRONLY | O_CREAT | O_TRUNC, 0777);
-        if (fd == -1) {
-            perror("open failed");
-            return;
-        }
-        if (write(fd, &fps_prx_start, fps_prx_size) == -1) {
-            perror("write failed");
-        }
-        close(fd);
-  //  }
-#endif
-
     if (!if_exists("/data/etaHEN/assets/store.png")) {
       int fd = open("/data/etaHEN/assets/store.png", O_WRONLY | O_CREAT | O_TRUNC, 0666);
       if (fd == -1) {
@@ -396,6 +380,26 @@ static void cleanup(void);
         close(fd);
       }
     }
+
+    // RNPS Settings resolves the menu icon by key inside its own texture
+    // directory. The bundle patch redirects that key to this NG artwork.
+    {
+      const char *settings_icon =
+          "/system_ex/rnps/apps/NPXS40008/assets/src/modules/categoriesList/"
+          "assets/texture/etahen_sicon.png";
+      int fd = open(settings_icon, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+      if (fd == -1) {
+        klog_printf("[settings-icon] open failed: errno=%d\n", errno);
+      } else {
+        const ssize_t written = write(fd, sicon_start, sicon_size);
+        if (written != (ssize_t)sicon_size)
+          klog_printf("[settings-icon] write failed: bytes=%ld expected=%u errno=%d\n",
+                      (long)written, sicon_size, errno);
+        else
+          klog_printf("[settings-icon] installed %u bytes\n", sicon_size);
+        close(fd);
+      }
+    }
 }
 
   bool is_elf_header(uint8_t* data)
@@ -407,6 +411,7 @@ static void cleanup(void);
 
 
   #define ETAHEN_KSTUFF_STATUS_PATH "/data/etaHEN/kstuff.status"
+  #define ETAHEN_AUTOLOAD_READY_PATH "/system_tmp/etahen_autoload_ready"
 
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0x20000
@@ -723,6 +728,25 @@ pid_t find_pid(const char * name) {
   return pid;
 }
 
+// kadorna1: the daemon can be visible before its Toolbox injection has
+// finished. Do not autoload external ELFs while that injection is in flight.
+static bool wait_for_autoload_ready(pid_t daemon_pid) {
+    constexpr int max_attempts = 600; // 60 seconds, polled every 100 ms
+    for (int attempt = 0; attempt < max_attempts; ++attempt) {
+        if (if_exists(ETAHEN_AUTOLOAD_READY_PATH)) {
+            unlink(ETAHEN_AUTOLOAD_READY_PATH);
+            return true;
+        }
+        if (kill(daemon_pid, 0) != 0) {
+            klog_printf("etaHEN daemon exited before autoload readiness (pid=%d).\n", daemon_pid);
+            return false;
+        }
+        usleep(100000);
+    }
+    klog_puts("Timed out waiting for etaHEN daemon autoload readiness.");
+    return false;
+}
+
 bool is_elf_file(const void* buffer, size_t size) {
     if (size < 4) return false;
     
@@ -731,7 +755,7 @@ bool is_elf_file(const void* buffer, size_t size) {
 }
 
 
-bool load_plugin(const char *path, const char *filename)
+bool load_plugin(const char *path, const char *filename, uint32_t fw_code)
 {
   int fd = open(path, O_RDONLY);
   if (fd < 0)
@@ -765,10 +789,7 @@ bool load_plugin(const char *path, const char *filename)
   }
   close(fd);
 
-  const CustomPluginHeader *header = (const CustomPluginHeader *)buf;
-
   char pbuf[256];
-  snprintf(pbuf, sizeof(pbuf), "/system_tmp/%s.PID", header->titleID);
 
   if (strstr(filename, ".elf") != NULL)
   {
@@ -778,6 +799,18 @@ bool load_plugin(const char *path, const char *filename)
       free(buf), buf = NULL;
       return false;
     }
+
+    // kadorna1: on kstuff-ng firmware, use the same first-hop loader that
+    // starts kstuff and the etaHEN services. The local spawn/ptrace path
+    // fails on 13.60, and arbitrary ELFs have no etaHEN plugin title ID.
+    if (fw_code >= 0x0300) {
+      bool sent = send_embedded_elf_to_elfldr(filename, buf, st.st_size);
+      free(buf);
+      return sent;
+    }
+
+    const CustomPluginHeader *header = (const CustomPluginHeader *)buf;
+    snprintf(pbuf, sizeof(pbuf), "/system_tmp/%s.PID", header->titleID);
 
     pid_t pid = -1;
     int f = open(pbuf, O_RDONLY);
@@ -841,7 +874,8 @@ bool load_plugin(const char *path, const char *filename)
     return true;
   }
 
-  if (!is_valid_plugin(buf))
+  if (st.st_size < (off_t)(sizeof(CustomPluginHeader) + 4) ||
+      !is_valid_plugin(buf))
   {
     puts("Invalid plugin file.");
     free(buf), buf = NULL;
@@ -849,6 +883,7 @@ bool load_plugin(const char *path, const char *filename)
   }
 
   puts("============== Plugin info ===============");
+  const CustomPluginHeader *header = (const CustomPluginHeader *)buf;
   printf("Plugin Prefix: %s\n", header->prefix);
   printf("Plugin TitleID: %s\n", header->titleID);
   printf("Plugin Version: %s\n", header->plugin_version);
@@ -901,6 +936,12 @@ bool load_plugin(const char *path, const char *filename)
   }
 
   printf("loading plugin %s\n", path);
+  if (fw_code >= 0x0300) {
+    bool sent = send_embedded_elf_to_elfldr(filename, elf,
+                                            st.st_size - sizeof(CustomPluginHeader));
+    free(buf);
+    return sent;
+  }
   pid = elfldr_spawn("/", sock.fd, elf, header->titleID);
   if (pid >= 0)
     printf("  Launched!\n");
@@ -934,13 +975,15 @@ char **find_plugin_files() {
     // Plugin directories
     "/mnt/usb0/etahen/plugins", "/mnt/usb0/etaHEN/plugins",
     "/mnt/usb1/etahen/plugins", "/mnt/usb2/etahen/plugins",
-    "/mnt/usb3/etahen/plugins", "/user/data/etaHEN/plugins",
+    "/mnt/usb3/etahen/plugins", "/data/etaHEN/plugins",
+    "/data/etahen/plugins", "/user/data/etaHEN/plugins",
     "/user/data/etahen/plugins",
     
     // Payload directories
     "/mnt/usb0/etahen/payloads", "/mnt/usb0/etaHEN/payloads",
     "/mnt/usb1/etahen/payloads", "/mnt/usb2/etahen/payloads",
-    "/mnt/usb3/etahen/payloads", "/user/data/etaHEN/payloads",
+    "/mnt/usb3/etahen/payloads", "/data/etaHEN/payloads",
+    "/data/etahen/payloads", "/user/data/etaHEN/payloads",
     "/user/data/etahen/payloads"
 };
 
@@ -958,13 +1001,18 @@ char **find_plugin_files() {
       struct dirent *entry;
       while ((entry = readdir(dir)) != NULL) {
         (void)memset(full_path, 0, sizeof(full_path));
-        if (entry->d_type == DT_REG) { // Regular file
+        snprintf(full_path, sizeof(full_path), "%s/%s", base_dirs[i],
+                 entry->d_name);
+        bool regular_file = entry->d_type == DT_REG;
+        if (entry->d_type == DT_UNKNOWN) {
+          struct stat entry_stat;
+          regular_file = stat(full_path, &entry_stat) == 0 &&
+                         S_ISREG(entry_stat.st_mode);
+        }
+        if (regular_file) {
           const char *ext = strrchr(entry->d_name, '.');
           if (ext && (strcmp(ext, ".plugin") == 0 || strcmp(ext, ".elf") == 0)) {
             bool skip = false;
-            // Construct full path
-            snprintf(full_path, sizeof(full_path), "%s/%s", base_dirs[i],
-                     entry->d_name);
             snprintf(auto_start_path, sizeof(auto_start_path),
                      "%s/%s.auto_start", base_dirs[i], entry->d_name);
 
@@ -1327,6 +1375,12 @@ int main(void) {
   }
   close(util_fd);
 
+  // Clear any marker left by an earlier launch before the new daemon can
+  // publish the result of its own Toolbox startup attempt.
+  if (unlink(ETAHEN_AUTOLOAD_READY_PATH) < 0 && errno != ENOENT) {
+    klog_printf("Cannot clear stale autoload marker (errno=%d).\n", errno);
+    return -2;
+  }
   klog_printf("Starting the main etaHEN daemon ...");
 
   if (!send_embedded_elf_to_elfldr("etaHEN daemon", daemon_start, daemon_size)) {
@@ -1342,6 +1396,16 @@ int main(void) {
   }
   klog_printf("  Main daemon launched (pid=%d).\\n", pid);
 
+  if (!wait_for_autoload_ready(pid)) {
+    notify("etaHEN Toolbox startup did not finish; skipping payload autoload.");
+    return -2;
+  }
+  if (fw_code >= 0x0300 && !wait_for_embedded_kstuff(fw_code)) {
+    klog_puts("kstuff-ng is no longer ready; skipping payload autoload.");
+    return -2;
+  }
+  klog_puts("Toolbox startup complete; starting payload autoload after kstuff readiness check.");
+
   // return 0;
 
   char **plugin_paths = find_plugin_files();
@@ -1352,7 +1416,7 @@ int main(void) {
       // Skip loading elfldr.plugin in this loop
       if (strstr(plugin_paths[i], "elfldr") == 0) {
           klog_printf("Loading plugin: %s\n", plugin_paths[i]);
-        if (!load_plugin(plugin_paths[i], loaded_filenames[i])) {
+        if (!load_plugin(plugin_paths[i], loaded_filenames[i], fw_code)) {
           snprintf(buff, sizeof(buff),
                    "[etaHEN] Failed to load plugin!\nPath: %s",
                    plugin_paths[i]);

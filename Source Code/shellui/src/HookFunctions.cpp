@@ -211,6 +211,7 @@ void RemoveGameWidget(RemoveWidget widget) {
                         "id_ram_label", "id_ram_value",
                         "id_fps_label", "id_fps_value", 
                         "id_ip_label", "id_ip_value", "id_onion_overlay_bg",
+                        "id_etahen_overlay_bg",
                         "id_fps_sep", "id_cpu_sep", "id_gpu_sep", "id_fan_sep",
                         "id_ram_sep", "id_ip_sep" });
 		break;
@@ -306,9 +307,38 @@ void CreateGameWidget(CreateWidget widget) {
 
 namespace {
 
-constexpr float kOnionBarHeight = 24.0f;
+constexpr float kOnionBarHeight = 32.0f;
 constexpr float kOnionBarGap = 28.0f;
 constexpr float kOnionEdgeInset = 24.0f;
+
+// kadorna1: one five-step background opacity setting serves both layouts.
+// At level 4 the background disappears, while sensor text remains visible.
+void create_overlay_background(MonoObject *root, const char *name,
+                               float x, float y, float width, float height) {
+    const float alpha = 1.0f - 0.25f * global_conf.overlay_transparency;
+    if (!root || alpha <= 0.0f || width <= 0.0f || height <= 0.0f)
+        return;
+    MonoClass *panelClass =
+        mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Panel");
+    MonoObject *panel = panelClass ? New_Object(panelClass) : nullptr;
+    if (!panel) {
+        shellui_log("[Overlay] background panel unavailable for %s", name);
+        return;
+    }
+    mono_runtime_object_init(panel);
+    Set_Property(panelClass, panel, "Name", mono_string_new(Root_Domain, name));
+    Set_Property(panelClass, panel, "X", x);
+    Set_Property(panelClass, panel, "Y", y);
+    Set_Property(panelClass, panel, "Width", width);
+    Set_Property(panelClass, panel, "Height", height);
+    MonoObject *background = CreateUIColor(0.0f, 0.0f, 0.0f, alpha);
+    if (background)
+        Set_Property_Invoke(panelClass, panel, "BackgroundColor", background);
+    Set_Property(panelClass, panel, "BackgroundVisibility", true);
+    Set_Property(panelClass, panel, "BackgroundOpacity", 1.0f);
+    Set_Property(panelClass, panel, "BackgroundStyle", 1);
+    Widget_Append_Child(root, panel);
+}
 
 void add_onion_overlay_label(MonoObject *root, MonoObject *font,
                              const char *name, float x, float y,
@@ -387,34 +417,15 @@ void create_onion_overlay() {
     if (x < kOnionEdgeInset)
         x = kOnionEdgeInset;
 
-    MonoClass *panelClass =
-        mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Panel");
-    MonoObject *panel = panelClass ? New_Object(panelClass) : nullptr;
-    if (panel) {
-        mono_runtime_object_init(panel);
-        Set_Property(panelClass, panel, "Name",
-                     mono_string_new(Root_Domain, "id_onion_overlay_bg"));
-        Set_Property(panelClass, panel, "X", 0.0f);
-        Set_Property(panelClass, panel, "Y", bar_y);
-        Set_Property(panelClass, panel, "Width", screen_w);
-        Set_Property(panelClass, panel, "Height", kOnionBarHeight);
-        MonoObject *background = CreateUIColor(0.0f, 0.0f, 0.0f, 180.0f / 255.0f);
-        if (background)
-            Set_Property_Invoke(panelClass, panel, "BackgroundColor", background);
-        Set_Property(panelClass, panel, "BackgroundVisibility", true);
-        Set_Property(panelClass, panel, "BackgroundOpacity", 1.0f);
-        Set_Property(panelClass, panel, "BackgroundStyle", 1);
-        Widget_Append_Child(root, panel);
-    } else {
-        shellui_log("[Overlay] OnionHEN translucent panel unavailable");
-    }
+    create_overlay_background(root, "id_onion_overlay_bg", 0.0f, bar_y,
+                              screen_w, kOnionBarHeight);
 
     MonoObject *font = CreateUIFont(18, 1, 900);
     if (!font) {
         shellui_log("[Overlay] OnionHEN bar font unavailable");
         return;
     }
-    const float y = bar_y + 5.0f;
+    const float y = bar_y + 4.0f;
     const float white = 1.0f;
     const float fps_r = 1.0f, fps_g = 230.0f / 255.0f, fps_b = 0.0f;
     const float cpu_r = 102.0f / 255.0f, cpu_g = 1.0f, cpu_b = 102.0f / 255.0f;
@@ -498,6 +509,57 @@ void create_onion_overlay() {
                 visible_groups, content_w);
 }
 
+void create_eta_overlay_background() {
+    MonoObject *root = Get_Property<MonoObject *>(
+        pui_img, "Sce.PlayStation.PUI.UI2", "Scene", Game, "RootWidget");
+    MonoClass *widgetClass =
+        mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Widget");
+    if (!root || !widgetClass)
+        return;
+
+    float screen_w = Get_Property<float>(widgetClass, root, "Width");
+    float screen_h = Get_Property<float>(widgetClass, root, "Height");
+    if (screen_w <= 1.0f)
+        screen_w = 1920.0f;
+    if (screen_h <= 1.0f)
+        screen_h = 1080.0f;
+
+    float left = screen_w, top = screen_h, right = 0.0f, bottom = 0.0f;
+    bool has_row = false;
+    auto include_row = [&](bool visible, float x, float y, float width) {
+        if (!visible)
+            return;
+        has_row = true;
+        if (x < left) left = x;
+        if (y < top) top = y;
+        if (x + width > right) right = x + width;
+        if (y + 24.0f > bottom) bottom = y + 24.0f;
+    };
+    include_row(global_conf.overlay_fps, global_conf.overlay_fps_x,
+                global_conf.overlay_fps_y, 150.0f);
+    include_row(global_conf.overlay_gpu || global_conf.overlay_gpu_temp,
+                global_conf.overlay_gpu_x, global_conf.overlay_gpu_y, 210.0f);
+    include_row(global_conf.overlay_cpu || global_conf.overlay_cpu_temp ||
+                global_conf.all_cpu_usage, global_conf.overlay_cpu_x,
+                global_conf.overlay_cpu_y,
+                global_conf.all_cpu_usage ? 460.0f : 210.0f);
+    include_row(global_conf.overlay_fan_speed, global_conf.overlay_fan_x,
+                global_conf.overlay_fan_y, 160.0f);
+    include_row(global_conf.overlay_ram, global_conf.overlay_ram_x,
+                global_conf.overlay_ram_y, 230.0f);
+    include_row(global_conf.overlay_ip, global_conf.overlay_ip_x,
+                global_conf.overlay_ip_y, 260.0f);
+    if (!has_row)
+        return;
+
+    left = left > 6.0f ? left - 6.0f : 0.0f;
+    top = top > 6.0f ? top - 6.0f : 0.0f;
+    right = right + 6.0f < screen_w ? right + 6.0f : screen_w;
+    bottom = bottom + 6.0f < screen_h ? bottom + 6.0f : screen_h;
+    create_overlay_background(root, "id_etahen_overlay_bg", left, top,
+                              right - left, bottom - top);
+}
+
 } // namespace
 
 void CreateOverlayWidgets() {
@@ -505,6 +567,7 @@ void CreateOverlayWidgets() {
         create_onion_overlay();
         return;
     }
+    create_eta_overlay_background();
     if (global_conf.overlay_cpu || global_conf.overlay_cpu_temp || global_conf.all_cpu_usage)
         CreateGameWidget(CREATE_CPU_OVERLAY);
     if (global_conf.overlay_fan_speed)
@@ -613,13 +676,13 @@ void patch_bundle_strings(unsigned char* buffer, int* size_ptr, int actual_size)
   const char *status = "not a fingerprinted Settings bundle";
   switch (result) {
     case SettingsBundleLabelPatchResult::Patched:
-      status = "label patched";
+      status = "Settings title and icon patched";
       break;
     case SettingsBundleLabelPatchResult::AlreadyPatched:
-      status = "label already patched";
+      status = "Settings title and icon already patched";
       break;
     case SettingsBundleLabelPatchResult::RecognizedLabelMissing:
-      status = "known bundle label not found";
+      status = "known Settings strings not found";
       break;
     case SettingsBundleLabelPatchResult::NotRecognized:
       break;
@@ -1545,6 +1608,15 @@ int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
         RebuildOverlayWidgets();
         if (style != 0)
             notify("FPS counter style updated");
+    }
+    else if (id == "id_overlay_transparency") {
+        const int level = atoi(value.c_str());
+        if (level < 0 || level > 4)
+            return oOnPress(Instance, element, e);
+        if (level == global_conf.overlay_transparency)
+            return oOnPress(Instance, element, e);
+        global_conf.overlay_transparency = level;
+        RebuildOverlayWidgets();
     }
     else if (id == "id_overlay_ip") {
 		if (atoi(value.c_str()) == global_conf.overlay_ip) {
@@ -2618,6 +2690,9 @@ int OnPreCreate_Hook(MonoObject* Instance, MonoObject* element) {
     }
     else if (id == "id_overlay_fps_style") {
 		s_MonoText = mono_string_new(Root_Domain, std::to_string(global_conf.overlay_fps_style).c_str());
+    }
+    else if (id == "id_overlay_transparency") {
+        s_MonoText = mono_string_new(Root_Domain, std::to_string(global_conf.overlay_transparency).c_str());
     }
 	else if (id == "id_overlay_ip") {
         s_MonoText = mono_string_new(Root_Domain, global_conf.overlay_ip ? "1" : "0");

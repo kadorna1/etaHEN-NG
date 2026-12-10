@@ -1,3 +1,15 @@
+# Changes since 2.5C (pending main merge)
+
+- kadorna1: Wait for the main daemon's Toolbox startup attempt to finish before the bootstrapper scans `.auto_start` payloads. The wait is bounded to 60 seconds, and startup skips autoload if the daemon exits or fails to signal completion.
+- kadorna1: Recheck the bundled kstuff-ng READY record, live process, matching firmware and `mprotect` capability immediately before autoload. A failed recheck skips autoload.
+- kadorna1: Send autoloaded ELF and wrapped `.plugin` payloads through the first-hop `elfldr` on kstuff-ng firmware. The old local spawn/ptrace route had already failed for the bundled services on 13.60.
+- kadorna1: Scan privileged `/data/etaHEN/plugins` and `/data/etaHEN/payloads` for startup payloads and `.auto_start` markers, matching the directories the bootstrapper creates. Keep `/user/data` as a compatibility fallback for existing layouts; ShellUI continues to use `/user/data` in its sandbox view.
+- kadorna1: Fall back to `stat()` when a filesystem reports `DT_UNKNOWN` for a payload directory entry, so a valid `.elf` or `.plugin` does not disappear from the autoload scan on that filesystem.
+- kadorna1: Increased the OnionHEN bar height from 24 to 32 pixels so it covers the sensor text. Added a black background panel behind the etaHEN stacked layout and a shared five-level background transparency selector (opaque, 75%, 50%, 25%, fully transparent). Sensor text remains visible at every level.
+- kadorna1: Replaced the shortened Settings row title with `★ etaHEN-NG Toolbox`. The firmware-fingerprinted Hermes patch retargets its string table entry to an equal-size rewritten help message, and changes the row's icon key from Sony's wrench to the NG artwork. The bootstrapper installs that artwork in the Settings texture directory.
+- kadorna1: Removed obsolete release binaries, duplicate artwork, an unused legacy FPS payload, and generated encrypted Toolbox XML from source control. The build regenerates the encrypted XML from the editable sources.
+- The autoload and overlay changes above were confirmed on console hardware by the project owner. The published 2.5C stable release is unchanged; the new Settings row patch still requires on-console validation.
+
 # etaHEN-NG 2.5C - Stable
 
 etaHEN-NG 2.5C builds on the [etaHEN/etaHEN 2.5B source](https://github.com/etaHEN/etaHEN), the parent of this fork. It keeps the inherited etaHEN Toolbox and services while maintaining the kstuff-ng integration, firmware-aware ShellUI port, and overlay work in this fork.

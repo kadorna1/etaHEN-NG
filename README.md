@@ -16,6 +16,8 @@ etaHEN-NG is a community fork of the [etaHEN/etaHEN](https://github.com/etaHEN/e
 
 See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the complete change list against the etaHEN parent and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the source audit and credits.
 
+The development branch also contains a hardware-verified startup autoload fix and a five-level background transparency setting for both overlay styles. It adds the `★ etaHEN-NG Toolbox` Settings row with NG artwork and removes unused assets. The published 2.5C stable artifact predates those changes.
+
 ## Features
 
 - etaHEN-NG Toolbox in Settings, with a Home screen shortcut on supported firmware.

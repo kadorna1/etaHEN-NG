@@ -79,6 +79,19 @@ bootstrapper waits for each process before continuing. This avoids the local
 test console. The Utility ELF is still written to `/data/etaHEN/daemons/util.elf`
 for the daemon's restart path.
 
+For the unreleased autoload fix, the main daemon signals
+`/system_tmp/etahen_autoload_ready` after its Toolbox startup attempt has
+finished. The bootstrapper clears any stale marker before launching the
+daemon, then waits up to 60 seconds for this signal. It rechecks kstuff-ng
+readiness before scanning marked `.auto_start` payloads. On kstuff-ng firmware,
+autoloaded ELFs and wrapped `.plugin` payloads are sent through the same
+first-hop loader as the bundled services. A missing signal, stopped daemon, or
+failed kstuff recheck skips autoload. The 2.5C stable tag predates this fix.
+The privileged scanner checks `/data/etaHEN/plugins` and
+`/data/etaHEN/payloads` (where the bootstrapper creates its default folders)
+before the older `/user/data` fallback. ShellUI creates `.auto_start` markers
+through its `/user/data` sandbox view of those folders.
+
 The kstuff-ng build patch uses `kernel_copyin` for security-flag writes below
 firmware 7.00 and `kernel_iommu_copyin` from 7.00 onward. Firmware 13.60 uses
 the latter path.
