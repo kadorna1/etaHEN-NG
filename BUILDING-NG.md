@@ -17,6 +17,15 @@ row on firmware 13.60. The workflow applies
 startup readiness protocol and firmware-specific security-flag copy path,
 then runs firmware consistency checks before compiling.
 
+The workflow checks the current Ubuntu package candidates against the installed
+host tools and installs only missing or outdated packages. It caches downloaded
+APT packages under a key that includes the runner image and candidate versions.
+The SDK and SQLite build share a separate cache keyed by their pinned SHA-256
+digests; a cache hit is used only after both source archives and the extracted
+SDK/compiler, SQLite header, and library pass integrity checks. GitHub-hosted
+runners start from a fresh VM, so an APT package absent from the runner image
+still needs installation, using its cached download when available.
+
 ## Firmware detection and offset selection
 
 The bootstrapper calls `sceKernelGetProsperoSystemSwVersion()` before its

@@ -13,6 +13,8 @@ permissions:
 
 env:
   ETAHEN_NG_VERSION: 2.5D
+  SDK_SHA256: a9cc9929f21b2b2c5d5b309f3bab4997067c45281c0622cf4838b1aecba66fcb
+  SQLITE_SHA256: 77823cb110929c2bcb0f5d48e4833b5c59a8a6e40cdea3936b99e199dbbe5784
 
 jobs:
   build:
@@ -34,34 +36,97 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
-      - name: Install host build tools
+      - name: Check available host build tool versions
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential binutils clang-18 lld-18 llvm-18 nasm yasm \
-            cmake ninja-build python3 xz-utils unzip curl
+          sudo apt-get update -qq
+          mkdir -p "$RUNNER_TEMP/apt-archives/partial"
+          {
+            printf '# runner image: %s %s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
+            for package in build-essential binutils clang-18 lld-18 llvm-18 nasm yasm cmake ninja-build python3 xz-utils unzip curl; do
+              candidate="$(apt-cache policy "$package" | awk '$1 == "Candidate:" { print $2; exit }')"
+              test -n "$candidate" && test "$candidate" != '(none)'
+              printf '%s=%s\n' "$package" "$candidate"
+            done
+          } > .github/host-tool-versions.txt
+
+      - name: Restore host package downloads
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/apt-archives
+          key: host-apt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/host-tool-versions.txt') }}
+
+      - name: Install missing or outdated host build tools
+        run: |
+          missing=()
+          while IFS='=' read -r package expected; do
+            [[ "$package" == \#* ]] && continue
+            installed="$(dpkg-query -W -f='${Version}' "$package" 2>/dev/null || true)"
+            if [[ "$installed" != "$expected" ]]; then
+              missing+=("$package")
+            fi
+          done < .github/host-tool-versions.txt
+          if ((${#missing[@]})); then
+            mkdir -p "$RUNNER_TEMP/apt-archives/partial"
+            sudo apt-get -o Dir::Cache::archives="$RUNNER_TEMP/apt-archives" \
+              install -y --no-install-recommends "${missing[@]}"
+            sudo chmod -R a+rX "$RUNNER_TEMP/apt-archives"
+          else
+            echo 'All host build tools match the current package candidates.'
+          fi
+          while IFS='=' read -r package expected; do
+            [[ "$package" == \#* ]] && continue
+            test "$(dpkg-query -W -f='${Version}' "$package")" = "$expected"
+          done < .github/host-tool-versions.txt
+
+      - name: Restore pinned SDK and SQLite cache
+        id: sdk_sqlite_cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ${{ runner.temp }}/ps5-payload-sdk
+            ${{ runner.temp }}/ps5-deps-cache
+          key: ps5-deps-${{ runner.os }}-${{ runner.arch }}-sdk-v0.43-${{ env.SDK_SHA256 }}-sqlite-3460100-${{ env.SQLITE_SHA256 }}-v1
+
+      - name: Verify pinned SDK and SQLite cache
+        id: verify_sdk_cache
+        run: |
+          sdk="$RUNNER_TEMP/ps5-payload-sdk"
+          deps="$RUNNER_TEMP/ps5-deps-cache"
+          echo "PS5_PAYLOAD_SDK=$sdk" >> "$GITHUB_ENV"
+          if [[ '${{ steps.sdk_sqlite_cache.outputs.cache-hit }}' == 'true' ]] && \
+             printf '%s  %s\n' "$SDK_SHA256" "$deps/sdk.zip" | sha256sum --check --status && \
+             printf '%s  %s\n' "$SQLITE_SHA256" "$deps/sqlite.zip" | sha256sum --check --status && \
+             test -x "$sdk/bin/prospero-clang" && \
+             test -f "$sdk/toolchain/prospero.mk" && \
+             (cd "$sdk" && sha256sum --check --status "$deps/manifest.sha256"); then
+            echo 'valid=true' >> "$GITHUB_OUTPUT"
+            echo 'Pinned SDK and SQLite cache verified.'
+          else
+            echo 'valid=false' >> "$GITHUB_OUTPUT"
+            rm -rf "$sdk" "$deps"
+            echo 'Cache absent or stale; rebuilding pinned dependencies.'
+          fi
 
       - name: Install pinned PS5 Payload SDK v0.43
+        if: steps.verify_sdk_cache.outputs.valid != 'true'
         env:
           SDK_URL: https://github.com/ps5-payload-dev/sdk/releases/download/v0.43/ps5-payload-sdk.zip?cachebust=${{ github.run_id }}
-          SDK_SHA256: a9cc9929f21b2b2c5d5b309f3bab4997067c45281c0622cf4838b1aecba66fcb
         run: |
-          curl --fail --location --retry 3 "$SDK_URL" -o "$RUNNER_TEMP/ps5-payload-sdk.zip"
-          printf '%s  %s\n' "$SDK_SHA256" "$RUNNER_TEMP/ps5-payload-sdk.zip" | sha256sum --check
-          unzip -q "$RUNNER_TEMP/ps5-payload-sdk.zip" -d "$RUNNER_TEMP"
-          export PS5_PAYLOAD_SDK="$RUNNER_TEMP/ps5-payload-sdk"
+          mkdir -p "$RUNNER_TEMP/ps5-deps-cache"
+          curl --fail --location --retry 3 "$SDK_URL" -o "$RUNNER_TEMP/ps5-deps-cache/sdk.zip"
+          printf '%s  %s\n' "$SDK_SHA256" "$RUNNER_TEMP/ps5-deps-cache/sdk.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/ps5-deps-cache/sdk.zip" -d "$RUNNER_TEMP"
           test -f "$PS5_PAYLOAD_SDK/toolchain/prospero.mk"
           test -x "$PS5_PAYLOAD_SDK/bin/prospero-clang"
-          echo "PS5_PAYLOAD_SDK=$PS5_PAYLOAD_SDK" >> "$GITHUB_ENV"
 
       - name: Build SQLite for kstuff-ng
+        if: steps.verify_sdk_cache.outputs.valid != 'true'
         env:
           SQLITE_URL: https://www.sqlite.org/2024/sqlite-amalgamation-3460100.zip
-          SQLITE_SHA256: 77823cb110929c2bcb0f5d48e4833b5c59a8a6e40cdea3936b99e199dbbe5784
         run: |
-          curl --fail --location --retry 3 "$SQLITE_URL" -o "$RUNNER_TEMP/sqlite.zip"
-          printf '%s  %s\n' "$SQLITE_SHA256" "$RUNNER_TEMP/sqlite.zip" | sha256sum --check
-          unzip -q "$RUNNER_TEMP/sqlite.zip" -d "$RUNNER_TEMP"
+          curl --fail --location --retry 3 "$SQLITE_URL" -o "$RUNNER_TEMP/ps5-deps-cache/sqlite.zip"
+          printf '%s  %s\n' "$SQLITE_SHA256" "$RUNNER_TEMP/ps5-deps-cache/sqlite.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/ps5-deps-cache/sqlite.zip" -d "$RUNNER_TEMP"
           sqlite_src="$RUNNER_TEMP/sqlite-amalgamation-3460100"
           "$PS5_PAYLOAD_SDK/bin/prospero-clang" -O2 -fPIC \
             -DSQLITE_THREADSAFE=1 -DSQLITE_OMIT_LOAD_EXTENSION \
@@ -70,6 +135,7 @@ jobs:
           "$PS5_PAYLOAD_SDK/bin/prospero-ar" rcs \
             "$PS5_PAYLOAD_SDK/target/user/homebrew/lib/libsqlite3.a" "$RUNNER_TEMP/sqlite3.o"
           cp "$sqlite_src/sqlite3.h" "$PS5_PAYLOAD_SDK/target/include/sqlite3.h"
+          (cd "$PS5_PAYLOAD_SDK" && sha256sum bin/prospero-clang toolchain/prospero.mk target/user/homebrew/lib/libsqlite3.a target/include/sqlite3.h > "$RUNNER_TEMP/ps5-deps-cache/manifest.sha256")
 
       - name: Verify kstuff-ng source and modules
         run: |
