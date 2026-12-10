@@ -234,6 +234,7 @@ typedef struct etaHENSettings_t
 	bool overlay_ram = true;
     bool overlay_fps = false;
     int overlay_fps_style = 0; // 0: off, 1: etaHEN, 2: OnionHEN
+    int overlay_transparency = 1; // 0: opaque, 1: 75%, 2: 50%, 3: 25%, 4: transparent background
     bool overlay_ip = false;
     bool overlay_kstuff = false;
     bool overlay_kstuff_active = false;

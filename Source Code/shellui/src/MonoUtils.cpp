@@ -584,6 +584,7 @@ bool LoadSettings()
 	  const char* overlay_fan_speed = ini_parser_get(&parser, "Settings.overlay_fan_speed", "0");
 	  const char* overlay_fps = ini_parser_get(&parser, "Settings.overlay_fps", "0");
 	  const char* overlay_fps_style = ini_parser_get(&parser, "Settings.overlay_fps_style", "");
+	  const char* overlay_transparency = ini_parser_get(&parser, "Settings.overlay_transparency", "1");
 	  const char* overlay_ip = ini_parser_get(&parser, "Settings.overlay_ip", "0");
 	  const char* overlay_position = ini_parser_get(&parser, "Settings.Overlay_pos", "0"); // 0: Top-Left, 1: Top-Right, 2: Bottom-Left, 3: Bottom-Right, 4: Top-Center
 	  const char* overlay_kstuff = ini_parser_get(&parser, "Settings.overlay_kstuff", "0");
@@ -637,6 +638,9 @@ bool LoadSettings()
 	if (global_conf.overlay_fps_style < 0 || global_conf.overlay_fps_style > 2)
 	  global_conf.overlay_fps_style = 0;
 	global_conf.overlay_fps = global_conf.overlay_fps_style != 0;
+	global_conf.overlay_transparency = overlay_transparency ? atoi(overlay_transparency) : 1;
+	if (global_conf.overlay_transparency < 0 || global_conf.overlay_transparency > 4)
+	  global_conf.overlay_transparency = 1;
 	if (global_conf.overlay_fps_style == 1) {
 	  touch_file("/system_tmp/fps_enabled");
 	} else {
@@ -718,6 +722,7 @@ bool SaveSettings()
   buff += "overlay_fan_speed=" + std::to_string(global_conf.overlay_fan_speed) + "\n";
   buff += "overlay_fps=" + std::to_string(global_conf.overlay_fps) + "\n";
   buff += "overlay_fps_style=" + std::to_string(global_conf.overlay_fps_style) + "\n";
+  buff += "overlay_transparency=" + std::to_string(global_conf.overlay_transparency) + "\n";
   buff += "overlay_ip=" + std::to_string(global_conf.overlay_ip) + "\n";
   buff += "overlay_kstuff=" + std::to_string(global_conf.overlay_kstuff) + "\n";
   buff += "enable_kstuff_on_close=" + std::to_string(global_conf.enable_kstuff_on_close) + "\n";

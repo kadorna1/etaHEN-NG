@@ -39,6 +39,13 @@
              <list_item id="id_overlay_fps_style_etahen" title="etaHEN" value="1"/>
              <list_item id="id_overlay_fps_style_onionhen" title="OnionHEN" value="2"/>
            </list>
+           <list id="id_overlay_transparency" title="Overlay Background Transparency" second_title="Five levels for both styles; sensor text stays visible">
+             <list_item id="id_overlay_transparency_0" title="Opaque" value="0"/>
+             <list_item id="id_overlay_transparency_1" title="75% opacity" value="1"/>
+             <list_item id="id_overlay_transparency_2" title="50% opacity" value="2"/>
+             <list_item id="id_overlay_transparency_3" title="25% opacity" value="3"/>
+             <list_item id="id_overlay_transparency_4" title="Fully transparent" value="4"/>
+           </list>
            <toggle_switch id="id_overlay_gpu" title="GPU Section" description="Toggle the GPU Section from the game overlay" value="0"/>
            <toggle_switch id="id_overlay_cpu" title="CPU Section" description="Toggle the CPU Section from the game overlay" value="0"/>
            <toggle_switch id="id_overlay_cpu_temp" title="CPU Temperature" description="Show CPU temperature in the game overlay" value="1"/>
