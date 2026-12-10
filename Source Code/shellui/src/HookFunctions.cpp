@@ -676,13 +676,13 @@ void patch_bundle_strings(unsigned char* buffer, int* size_ptr, int actual_size)
   const char *status = "not a fingerprinted Settings bundle";
   switch (result) {
     case SettingsBundleLabelPatchResult::Patched:
-      status = "label patched";
+      status = "Settings title and icon patched";
       break;
     case SettingsBundleLabelPatchResult::AlreadyPatched:
-      status = "label already patched";
+      status = "Settings title and icon already patched";
       break;
     case SettingsBundleLabelPatchResult::RecognizedLabelMissing:
-      status = "known bundle label not found";
+      status = "known Settings strings not found";
       break;
     case SettingsBundleLabelPatchResult::NotRecognized:
       break;

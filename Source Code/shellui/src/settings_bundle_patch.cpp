@@ -65,22 +65,24 @@ constexpr SettingsBundleFingerprint kSettingsProfiles[] = {
       0x12, 0x61, 0x09, 0x03, 0x10, 0x0f, 0xa0, 0x3a, 0x87, 0x17}},
 };
 
-constexpr unsigned char kOldLabel[] = {
-    0x05, 0x26, 'D', 0x00, 'e', 0x00, 'b', 0x00, 'u', 0x00,
-    'g',  0x00, ' ', 0x00, 'S', 0x00, 'e', 0x00, 't', 0x00,
-    't',  0x00, 'i', 0x00, 'n', 0x00, 'g', 0x00, 's', 0x00,
-};
-
-// The Hermes menu title has a fixed 15-code-unit slot. Use the closest
-// equal-length etaHEN-NG label there; the Toolbox XML itself carries the full
-// “etaHEN-NG Toolbox” title after the route opens.
-constexpr unsigned char kEtaHENLabel[] = {
-    'e', 0x00, 't', 0x00, 'a', 0x00, 'H', 0x00, 'E', 0x00,
-    'N', 0x00, '-', 0x00, 'N', 0x00, 'G', 0x00, ' ', 0x00,
-    'T', 0x00, 'o', 0x00, 'o', 0x00, 'l', 0x00, 's', 0x00,
-};
-
-static_assert(sizeof(kOldLabel) == sizeof(kEtaHENLabel));
+// Hermes stores the menu title as a substring of this help message. Replace
+// the message with an equal-size one, then retarget the title string entry.
+constexpr char16_t kOldHelp[] =
+    u"Cannot select because Single Cable Mode is set to [On]. You can change "
+    u"the setting in [\u2605Debug Settings] > [Network (DEV)] > [Single Cable Mode].";
+constexpr char16_t kNewHelp[] =
+    u"Cannot select because Single Cable Mode is set to [On]. Change this "
+    u"setting under [\u2605 etaHEN-NG Toolbox] > [Network (DEV)] > [Single Cable Mode].";
+constexpr size_t kOldStarIndex = 87;
+constexpr size_t kNewStarIndex = 83;
+constexpr uint32_t kOldTitleLength = 15;
+constexpr uint32_t kNewTitleLength = 19;
+constexpr char kOldIconKey[] = "icon_setting";
+constexpr char kNewIconKey[] = "etahen_sicon";
+static_assert(sizeof(kOldHelp) == sizeof(kNewHelp));
+static_assert(kOldHelp[kOldStarIndex] == u'\u2605');
+static_assert(kNewHelp[kNewStarIndex] == u'\u2605');
+static_assert(sizeof(kOldIconKey) == sizeof(kNewIconKey));
 
 struct HbcView {
   unsigned char *data;
@@ -92,6 +94,28 @@ uint32_t read_u32le(const unsigned char *data) {
          (static_cast<uint32_t>(data[1]) << 8) |
          (static_cast<uint32_t>(data[2]) << 16) |
          (static_cast<uint32_t>(data[3]) << 24);
+}
+
+void write_u32le(unsigned char *data, uint32_t value) {
+  for (unsigned i = 0; i < 4; ++i)
+    data[i] = static_cast<unsigned char>(value >> (i * 8));
+}
+
+size_t find_unique(const HbcView &hbc, const void *needle,
+                   size_t needle_size, size_t begin, size_t end) {
+  if (!needle || !needle_size || begin > end || end > hbc.size ||
+      needle_size > end - begin)
+    return hbc.size;
+  const auto *bytes = static_cast<const unsigned char *>(needle);
+  size_t found = hbc.size;
+  for (size_t pos = begin; pos + needle_size <= end; ++pos) {
+    if (memcmp(hbc.data + pos, bytes, needle_size) == 0) {
+      if (found != hbc.size)
+        return hbc.size;
+      found = pos;
+    }
+  }
+  return found;
 }
 
 bool contains(const HbcView &hbc, const void *needle, size_t needle_size) {
@@ -133,15 +157,53 @@ const SettingsBundleFingerprint *find_profile(uint32_t file_length,
   return nullptr;
 }
 
-int replace_first(HbcView hbc, const unsigned char *needle,
-                  const unsigned char *replacement, size_t length) {
-  for (size_t offset = 0; offset + length <= hbc.size; ++offset) {
-    if (memcmp(hbc.data + offset, needle, length) == 0) {
-      memcpy(hbc.data + offset, replacement, length);
-      return 1;
-    }
+struct SettingsStrings {
+  size_t table_entry;
+  size_t storage_start;
+  size_t storage_end;
+  uint32_t star_offset;
+};
+
+// Hermes v89 small-string entries encode UTF-16 in bit 0, the storage offset
+// in bits 1..23, and the code-unit length in bits 24..31. The help, star and
+// title entries are adjacent in the fingerprinted Settings bundles.
+bool find_settings_strings(const HbcView &hbc, size_t help_pos,
+                           SettingsStrings *strings) {
+  const uint32_t count = read_u32le(hbc.data + 0x34);
+  const uint32_t overflow_count = read_u32le(hbc.data + 0x38);
+  const uint32_t storage_size = read_u32le(hbc.data + 0x3c);
+  const size_t table_bytes = static_cast<size_t>(count) * 4 +
+                             static_cast<size_t>(overflow_count) * 8;
+  bool found = false;
+  for (size_t pos = 0; pos + 12 <= help_pos; pos += 4) {
+    const uint32_t help = read_u32le(hbc.data + pos);
+    const uint32_t star = read_u32le(hbc.data + pos + 4);
+    const uint32_t title = read_u32le(hbc.data + pos + 8);
+    if (!(help & 1) || !(star & 1) || !(title & 1) ||
+        (help >> 24) != 144 || (star >> 24) != 1 ||
+        (title >> 24) != kOldTitleLength)
+      continue;
+    const uint32_t help_offset = (help >> 1) & 0x7fffff;
+    const uint32_t star_offset = (star >> 1) & 0x7fffff;
+    if (star_offset != help_offset + kOldStarIndex * 2 ||
+        ((title >> 1) & 0x7fffff) != star_offset ||
+        help_pos < help_offset)
+      continue;
+    const size_t storage_start = help_pos - help_offset;
+    if (storage_start > hbc.size || storage_start < table_bytes ||
+        storage_size > hbc.size - storage_start)
+      continue;
+    const size_t table_start = storage_start - table_bytes;
+    if (pos < table_start || pos + 12 > table_start + count * 4 ||
+        (pos - table_start) % 4 != 0)
+      continue;
+    if (found)
+      return false;
+    *strings = {pos, storage_start, storage_start + storage_size,
+                star_offset};
+    found = true;
   }
-  return 0;
+  return found;
 }
 
 uint32_t rotate_left(uint32_t value, unsigned amount) {
@@ -270,6 +332,8 @@ SettingsBundleLabelPatchResult patch_settings_bundle_label(
   }
 
   hbc.size = file_length;
+  if (read_u32le(hbc.data + 0x08) != 89)
+    return SettingsBundleLabelPatchResult::RecognizedLabelMissing;
   static constexpr char kSettingsUri[] = "pssettings:play";
   static constexpr char kDebugSettingsFunction[] = "debug_settings";
   if (!contains(hbc, kSettingsUri, sizeof(kSettingsUri) - 1) ||
@@ -278,12 +342,37 @@ SettingsBundleLabelPatchResult patch_settings_bundle_label(
     return SettingsBundleLabelPatchResult::RecognizedLabelMissing;
   }
 
-  if (replace_first(hbc, kOldLabel, kEtaHENLabel, sizeof(kOldLabel))) {
-    update_footer_sha1(hbc, file_length);
-    return SettingsBundleLabelPatchResult::Patched;
-  }
-  if (contains(hbc, kEtaHENLabel, sizeof(kEtaHENLabel))) {
+  const size_t help_size = sizeof(kOldHelp) - sizeof(char16_t);
+  const size_t new_help_pos = find_unique(
+      hbc, kNewHelp, help_size, 0, hbc.size);
+  const size_t new_icon_pos = find_unique(
+      hbc, kNewIconKey, sizeof(kNewIconKey) - 1, 0, hbc.size);
+  if (new_help_pos != hbc.size && new_icon_pos != hbc.size) {
     return SettingsBundleLabelPatchResult::AlreadyPatched;
   }
-  return SettingsBundleLabelPatchResult::RecognizedLabelMissing;
+
+  const size_t help_pos = find_unique(hbc, kOldHelp, help_size, 0, hbc.size);
+  SettingsStrings strings = {};
+  if (help_pos == hbc.size ||
+      !find_settings_strings(hbc, help_pos, &strings))
+    return SettingsBundleLabelPatchResult::RecognizedLabelMissing;
+
+  const size_t icon_pos = find_unique(hbc, kOldIconKey,
+                                      sizeof(kOldIconKey) - 1,
+                                      strings.storage_start,
+                                      strings.storage_end);
+  if (icon_pos == hbc.size ||
+      strings.star_offset < (kOldStarIndex - kNewStarIndex) * 2)
+    return SettingsBundleLabelPatchResult::RecognizedLabelMissing;
+
+  const uint32_t new_star_offset = strings.star_offset -
+      static_cast<uint32_t>((kOldStarIndex - kNewStarIndex) * 2);
+  memcpy(hbc.data + help_pos, kNewHelp, help_size);
+  memcpy(hbc.data + icon_pos, kNewIconKey, sizeof(kNewIconKey) - 1);
+  write_u32le(hbc.data + strings.table_entry + 4,
+              (1u << 24) | (new_star_offset << 1) | 1u);
+  write_u32le(hbc.data + strings.table_entry + 8,
+              (kNewTitleLength << 24) | (new_star_offset << 1) | 1u);
+  update_footer_sha1(hbc, file_length);
+  return SettingsBundleLabelPatchResult::Patched;
 }

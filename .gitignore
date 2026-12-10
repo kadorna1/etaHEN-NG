@@ -1,0 +1,11 @@
+# Generated from the editable Toolbox XML by run_encryptxml.
+/Source Code/shellui/assets/etaHEN_toolbox.sxml
+/Source Code/shellui/assets/etaHEN_Lite.sxml
+
+# Build-time embedded payloads and local output.
+/Source Code/bootstrapper/assets/kstuff.elf
+/Source Code/daemon/assets/*.elf
+/Source Code/util/assets/*.elf
+/Source Code/bin/
+/Source Code/build/
+/dist/

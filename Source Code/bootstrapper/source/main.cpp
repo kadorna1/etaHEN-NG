@@ -70,8 +70,6 @@ along with this program; see the file COPYING. If not, see
  extern uint8_t kstuff_start[];
  extern const unsigned int kstuff_size;
 
- extern uint8_t fps_prx_start[];
- extern const unsigned int fps_prx_size;
 
 int sceNotificationSend(int userId, bool isLogged, const char* payload);
  }
@@ -338,20 +336,6 @@ static void cleanup(void);
     }
     close(fd);
 #endif
-#if 0
-   /// if (!if_exists("/data/etaHEN/fps.prx")) {
-        int fd = open("/data/etaHEN/fps.prx", O_WRONLY | O_CREAT | O_TRUNC, 0777);
-        if (fd == -1) {
-            perror("open failed");
-            return;
-        }
-        if (write(fd, &fps_prx_start, fps_prx_size) == -1) {
-            perror("write failed");
-        }
-        close(fd);
-  //  }
-#endif
-
     if (!if_exists("/data/etaHEN/assets/store.png")) {
       int fd = open("/data/etaHEN/assets/store.png", O_WRONLY | O_CREAT | O_TRUNC, 0666);
       if (fd == -1) {
@@ -393,6 +377,26 @@ static void cleanup(void);
           klog_printf("[launcher-icon] wrote %u bytes to /system_ex/vsh_asset/onionhen.png\n",
                       sicon_size);
         }
+        close(fd);
+      }
+    }
+
+    // RNPS Settings resolves the menu icon by key inside its own texture
+    // directory. The bundle patch redirects that key to this NG artwork.
+    {
+      const char *settings_icon =
+          "/system_ex/rnps/apps/NPXS40008/assets/src/modules/categoriesList/"
+          "assets/texture/etahen_sicon.png";
+      int fd = open(settings_icon, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+      if (fd == -1) {
+        klog_printf("[settings-icon] open failed: errno=%d\n", errno);
+      } else {
+        const ssize_t written = write(fd, sicon_start, sicon_size);
+        if (written != (ssize_t)sicon_size)
+          klog_printf("[settings-icon] write failed: bytes=%ld expected=%u errno=%d\n",
+                      (long)written, sicon_size, errno);
+        else
+          klog_printf("[settings-icon] installed %u bytes\n", sicon_size);
         close(fd);
       }
     }
