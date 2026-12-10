@@ -1,4 +1,8 @@
-# Changes since 2.5C (pending main merge)
+# etaHEN-NG 2.5D - Stable
+
+Version 2.5D follows the [2.5C release](https://github.com/kadorna1/etaHEN-NG/releases/tag/v2.5C). It includes the startup autoload, game overlay, and Settings row changes below. The project owner confirmed these features on a PS5 running firmware 13.60; the tagged ELF is also built and checksum-verified by GitHub Actions.
+
+## Changes since 2.5C
 
 - kadorna1: Wait for the main daemon's Toolbox startup attempt to finish before the bootstrapper scans `.auto_start` payloads. The wait is bounded to 60 seconds, and startup skips autoload if the daemon exits or fails to signal completion.
 - kadorna1: Recheck the bundled kstuff-ng READY record, live process, matching firmware and `mprotect` capability immediately before autoload. A failed recheck skips autoload.
@@ -8,7 +12,8 @@
 - kadorna1: Increased the OnionHEN bar height from 24 to 32 pixels so it covers the sensor text. Added a black background panel behind the etaHEN stacked layout and a shared five-level background transparency selector (opaque, 75%, 50%, 25%, fully transparent). Sensor text remains visible at every level.
 - kadorna1: Replaced the shortened Settings row title with `★ etaHEN-NG Toolbox`. The firmware-fingerprinted Hermes patch retargets its string table entry to an equal-size rewritten help message, and changes the row's icon key from Sony's wrench to the NG artwork. The bootstrapper installs that artwork in the Settings texture directory.
 - kadorna1: Removed obsolete release binaries, duplicate artwork, an unused legacy FPS payload, and generated encrypted Toolbox XML from source control. The build regenerates the encrypted XML from the editable sources.
-- The autoload and overlay changes above were confirmed on console hardware by the project owner. The published 2.5C stable release is unchanged; the new Settings row patch still requires on-console validation.
+- Updated the Toolbox About labels, post-load toast version, source version, build metadata, README, and release package to 2.5D. The toast retains its other wording and `LM & kadorna1` credit.
+- Third-party code and artwork retain their original credits; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The 2.5D-specific patches above are by kadorna1.
 
 # etaHEN-NG 2.5C - Stable
 

@@ -9,10 +9,10 @@ unpacker target and bundles upstream kstuff-ng v1.04 from:
 - Pinned commit: `81264f45cf0fe1cb920710e143f39dd968db46ea`
 - PS5 Payload SDK: v0.43 (SHA-256 verified)
 
-The 2.5C release is published as stable after its tagged GitHub Actions build
-passes. Previous hardware validation covered startup, the Toolbox, both FPS
-styles, game launch, and Rest Mode. The new 2.5C temperature and fan-duty
-toggles still need a console check. The workflow applies
+The 2.5D release is published as stable after its tagged GitHub Actions build
+passes. The project owner confirmed startup, the Toolbox, both FPS styles,
+overlay transparency, sensor toggles, game launch, Rest Mode, and the Settings
+row on firmware 13.60. The workflow applies
 `tools/patch_kstuff_ng.py` to the clean upstream checkout to add etaHEN's
 startup readiness protocol and firmware-specific security-flag copy path,
 then runs firmware consistency checks before compiling.
@@ -79,14 +79,14 @@ bootstrapper waits for each process before continuing. This avoids the local
 test console. The Utility ELF is still written to `/data/etaHEN/daemons/util.elf`
 for the daemon's restart path.
 
-For the unreleased autoload fix, the main daemon signals
+For startup autoload, the main daemon signals
 `/system_tmp/etahen_autoload_ready` after its Toolbox startup attempt has
 finished. The bootstrapper clears any stale marker before launching the
 daemon, then waits up to 60 seconds for this signal. It rechecks kstuff-ng
 readiness before scanning marked `.auto_start` payloads. On kstuff-ng firmware,
 autoloaded ELFs and wrapped `.plugin` payloads are sent through the same
 first-hop loader as the bundled services. A missing signal, stopped daemon, or
-failed kstuff recheck skips autoload. The 2.5C stable tag predates this fix.
+failed kstuff recheck skips autoload.
 The privileged scanner checks `/data/etaHEN/plugins` and
 `/data/etaHEN/payloads` (where the bootstrapper creates its default folders)
 before the older `/user/data` fallback. ShellUI creates `.auto_start` markers

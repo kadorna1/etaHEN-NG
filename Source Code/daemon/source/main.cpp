@@ -396,7 +396,7 @@ int main() {
      "        }\n"
      "      },\n"
      "      \"message\": {\n"
-     "        \"body\": \"etaHEN-NG 2.5C AIO HEN By LM & kadorna1\"\n"
+     "        \"body\": \"etaHEN-NG 2.5D AIO HEN By LM & kadorna1\"\n"
      "      },\n"
      "      \"subMessage\": {\n"
      "        \"body\": \"Welcome to etaHEN-NG\"\n"

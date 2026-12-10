@@ -1,10 +1,21 @@
-# etaHEN-NG 2.5C
+# etaHEN-NG 2.5D
+
+[If you like my work PLEASE donate!](https://paypal.me/imsobrokeitsnotevenf)
 
 ![etaHEN-NG](https://github.com/kadorna1/etaHEN-NG/blob/main/etaHEN-Icon.jpg)
 
 etaHEN-NG is a community fork of the [etaHEN/etaHEN](https://github.com/etaHEN/etaHEN) all-in-one homebrew enabler for jailbroken PlayStation 5 consoles. This repository is owned by `kadorna1`; GitHub records `etaHEN/etaHEN` as its parent project. It keeps etaHEN features and credits while maintaining a firmware-aware ShellUI port and integrating upstream kstuff-ng.
 
-**Current release: etaHEN-NG 2.5C (stable)**
+**Current release: etaHEN-NG 2.5D (stable)**
+
+## 2.5D changes
+
+- Startup autoload waits until the Toolbox has finished starting and kstuff-ng is still ready. Marked `.elf` and `.plugin` payloads load through the first-hop loader on supported kstuff-ng firmware.
+- Both game overlay styles have a five-level background transparency selector. The OnionHEN bar is taller, and etaHEN style has its own background panel.
+- The Settings row reads `★ etaHEN-NG Toolbox` and uses the NG icon instead of the stock wrench.
+- Removed obsolete release binaries, duplicate artwork, an unused legacy FPS payload, and generated encrypted Toolbox XML from source control. The build regenerates the XML assets.
+
+The project owner confirmed the startup, Toolbox, overlays, and Settings changes on a PS5 running firmware 13.60. See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the full 2.5D changes and the 2.5C history.
 
 ## 2.5C changes
 
@@ -16,11 +27,9 @@ etaHEN-NG is a community fork of the [etaHEN/etaHEN](https://github.com/etaHEN/e
 
 See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the complete change list against the etaHEN parent and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the source audit and credits.
 
-The development branch also contains a hardware-verified startup autoload fix and a five-level background transparency setting for both overlay styles. It adds the `★ etaHEN-NG Toolbox` Settings row with NG artwork and removes unused assets. The published 2.5C stable artifact predates those changes.
-
 ## Features
 
-- etaHEN-NG Toolbox in Settings, with a Home screen shortcut on supported firmware.
+- `★ etaHEN-NG Toolbox` in Settings, with a Home screen shortcut on supported firmware.
 - Embedded kstuff-ng v1.04 startup through the first-hop ELF loader, with readiness and firmware checks.
 - Firmware-profiled ShellUI paths and compatibility checks; the current source-backed etaHEN userland profile set ends at firmware 13.60.
 - Game Overlay Menu with Off, etaHEN, and OnionHEN FPS styles; five placement choices including Top Center.
@@ -31,13 +40,13 @@ The development branch also contains a hardware-verified startup autoload fix an
 
 The bootstrapper requires an exact firmware profile before kernel-facing startup. The checked-in profile set includes firmware through 13.60. The kstuff-ng source contains newer offset tables, but those tables do not extend etaHEN-NG userland support. See [BUILDING-NG.md](BUILDING-NG.md) for the exact profile scope and startup checks.
 
-The base launcher, Toolbox, FPS styles, game launch, and Rest Mode were exercised on hardware with the previous build. The new 2.5C sensor toggles have not yet been independently verified on console hardware. GitHub Actions builds and packages the release.
+The project owner confirmed the current feature set on a PS5 running firmware 13.60, including startup autoload, the Toolbox, both FPS styles, background transparency, and the Settings row. GitHub Actions builds and packages the release; other firmware profiles have not received the same hardware check.
 
 ## Quick start
 
 1. Jailbreak the console and start a compatible first-hop `elfldr` listening on port `9021`.
-2. Send `etaHEN-NG.elf` from the 2.5C release once after boot.
-3. Let etaHEN-NG load its bundled kstuff-ng and services, then open `Settings > etaHEN-NG Toolbox`.
+2. Send `etaHEN-NG.elf` from the 2.5D release once after boot.
+3. Let etaHEN-NG load its bundled kstuff-ng and services, then open `Settings > ★ etaHEN-NG Toolbox`.
 
 Do not preload another kstuff payload. etaHEN-NG checks for an already-active kstuff instance and stops startup if it detects a conflict.
 
@@ -52,6 +61,7 @@ The current build uses PS5 Payload SDK v0.43 and kstuff-ng v1.04 at commit `8126
 | Menu option | Stored setting | Description |
 |---|---|---|
 | FPS Counter Style | `overlay_fps_style` | `0` Off, `1` etaHEN, `2` OnionHEN |
+| Overlay Background Transparency | `overlay_transparency` | `0` opaque, `1` 75% opacity, `2` 50%, `3` 25%, `4` fully transparent |
 | CPU Section | `overlay_cpu` | Average CPU usage; the All CPU Core option is separate |
 | CPU Temperature | `overlay_cpu_temp` | CPU temperature in Celsius |
 | GPU Section | `overlay_gpu` | VRAM usage shown in the GPU group |
