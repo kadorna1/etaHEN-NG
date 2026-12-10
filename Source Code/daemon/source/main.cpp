@@ -367,6 +367,12 @@ int main() {
                     "If you want to re-enable the toolbox go to ItemzFlow's settings menu");
     }
 
+    // kadorna1: the bootstrapper's plugin autoload must wait until the
+    // startup Toolbox injection has finished (or been skipped). The
+    // bootstrapper clears this marker before launching this daemon.
+    if (!touch_file("/system_tmp/etahen_autoload_ready"))
+        etaHEN_log("Failed to signal startup autoload readiness");
+
     // Load PS5Debug if needed
     if (global_conf.PS5Debug && !no_ps5debug && !has_hv_bypass && !is_lite) {
         if (!elfldr_spawn("/", STDOUT_FILENO, ps5debug_start, "ps5debug"))

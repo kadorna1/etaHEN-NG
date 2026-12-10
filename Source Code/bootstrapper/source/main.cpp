@@ -407,6 +407,7 @@ static void cleanup(void);
 
 
   #define ETAHEN_KSTUFF_STATUS_PATH "/data/etaHEN/kstuff.status"
+  #define ETAHEN_AUTOLOAD_READY_PATH "/system_tmp/etahen_autoload_ready"
 
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0x20000
@@ -723,6 +724,25 @@ pid_t find_pid(const char * name) {
   return pid;
 }
 
+// kadorna1: the daemon can be visible before its Toolbox injection has
+// finished. Do not autoload external ELFs while that injection is in flight.
+static bool wait_for_autoload_ready(pid_t daemon_pid) {
+    constexpr int max_attempts = 600; // 60 seconds, polled every 100 ms
+    for (int attempt = 0; attempt < max_attempts; ++attempt) {
+        if (if_exists(ETAHEN_AUTOLOAD_READY_PATH)) {
+            unlink(ETAHEN_AUTOLOAD_READY_PATH);
+            return true;
+        }
+        if (kill(daemon_pid, 0) != 0) {
+            klog_printf("etaHEN daemon exited before autoload readiness (pid=%d).\n", daemon_pid);
+            return false;
+        }
+        usleep(100000);
+    }
+    klog_puts("Timed out waiting for etaHEN daemon autoload readiness.");
+    return false;
+}
+
 bool is_elf_file(const void* buffer, size_t size) {
     if (size < 4) return false;
     
@@ -731,7 +751,7 @@ bool is_elf_file(const void* buffer, size_t size) {
 }
 
 
-bool load_plugin(const char *path, const char *filename)
+bool load_plugin(const char *path, const char *filename, uint32_t fw_code)
 {
   int fd = open(path, O_RDONLY);
   if (fd < 0)
@@ -765,10 +785,7 @@ bool load_plugin(const char *path, const char *filename)
   }
   close(fd);
 
-  const CustomPluginHeader *header = (const CustomPluginHeader *)buf;
-
   char pbuf[256];
-  snprintf(pbuf, sizeof(pbuf), "/system_tmp/%s.PID", header->titleID);
 
   if (strstr(filename, ".elf") != NULL)
   {
@@ -778,6 +795,18 @@ bool load_plugin(const char *path, const char *filename)
       free(buf), buf = NULL;
       return false;
     }
+
+    // kadorna1: on kstuff-ng firmware, use the same first-hop loader that
+    // starts kstuff and the etaHEN services. The local spawn/ptrace path
+    // fails on 13.60, and arbitrary ELFs have no etaHEN plugin title ID.
+    if (fw_code >= 0x0300) {
+      bool sent = send_embedded_elf_to_elfldr(filename, buf, st.st_size);
+      free(buf);
+      return sent;
+    }
+
+    const CustomPluginHeader *header = (const CustomPluginHeader *)buf;
+    snprintf(pbuf, sizeof(pbuf), "/system_tmp/%s.PID", header->titleID);
 
     pid_t pid = -1;
     int f = open(pbuf, O_RDONLY);
@@ -841,7 +870,8 @@ bool load_plugin(const char *path, const char *filename)
     return true;
   }
 
-  if (!is_valid_plugin(buf))
+  if (st.st_size < (off_t)(sizeof(CustomPluginHeader) + 4) ||
+      !is_valid_plugin(buf))
   {
     puts("Invalid plugin file.");
     free(buf), buf = NULL;
@@ -849,6 +879,7 @@ bool load_plugin(const char *path, const char *filename)
   }
 
   puts("============== Plugin info ===============");
+  const CustomPluginHeader *header = (const CustomPluginHeader *)buf;
   printf("Plugin Prefix: %s\n", header->prefix);
   printf("Plugin TitleID: %s\n", header->titleID);
   printf("Plugin Version: %s\n", header->plugin_version);
@@ -901,6 +932,12 @@ bool load_plugin(const char *path, const char *filename)
   }
 
   printf("loading plugin %s\n", path);
+  if (fw_code >= 0x0300) {
+    bool sent = send_embedded_elf_to_elfldr(filename, elf,
+                                            st.st_size - sizeof(CustomPluginHeader));
+    free(buf);
+    return sent;
+  }
   pid = elfldr_spawn("/", sock.fd, elf, header->titleID);
   if (pid >= 0)
     printf("  Launched!\n");
@@ -1327,6 +1364,12 @@ int main(void) {
   }
   close(util_fd);
 
+  // Clear any marker left by an earlier launch before the new daemon can
+  // publish the result of its own Toolbox startup attempt.
+  if (unlink(ETAHEN_AUTOLOAD_READY_PATH) < 0 && errno != ENOENT) {
+    klog_printf("Cannot clear stale autoload marker (errno=%d).\n", errno);
+    return -2;
+  }
   klog_printf("Starting the main etaHEN daemon ...");
 
   if (!send_embedded_elf_to_elfldr("etaHEN daemon", daemon_start, daemon_size)) {
@@ -1342,6 +1385,16 @@ int main(void) {
   }
   klog_printf("  Main daemon launched (pid=%d).\\n", pid);
 
+  if (!wait_for_autoload_ready(pid)) {
+    notify("etaHEN Toolbox startup did not finish; skipping payload autoload.");
+    return -2;
+  }
+  if (fw_code >= 0x0300 && !wait_for_embedded_kstuff(fw_code)) {
+    klog_puts("kstuff-ng is no longer ready; skipping payload autoload.");
+    return -2;
+  }
+  klog_puts("Toolbox startup complete; starting payload autoload after kstuff readiness check.");
+
   // return 0;
 
   char **plugin_paths = find_plugin_files();
@@ -1352,7 +1405,7 @@ int main(void) {
       // Skip loading elfldr.plugin in this loop
       if (strstr(plugin_paths[i], "elfldr") == 0) {
           klog_printf("Loading plugin: %s\n", plugin_paths[i]);
-        if (!load_plugin(plugin_paths[i], loaded_filenames[i])) {
+        if (!load_plugin(plugin_paths[i], loaded_filenames[i], fw_code)) {
           snprintf(buff, sizeof(buff),
                    "[etaHEN] Failed to load plugin!\nPath: %s",
                    plugin_paths[i]);

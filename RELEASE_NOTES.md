@@ -1,3 +1,10 @@
+# Unreleased startup autoload fix
+
+- kadorna1: Wait for the main daemon's Toolbox startup attempt to finish before the bootstrapper scans `.auto_start` payloads. The wait is bounded to 60 seconds, and startup skips autoload if the daemon exits or fails to signal completion.
+- kadorna1: Recheck the bundled kstuff-ng READY record, live process, matching firmware and `mprotect` capability immediately before autoload. A failed recheck skips autoload.
+- kadorna1: Send autoloaded ELF and wrapped `.plugin` payloads through the first-hop `elfldr` on kstuff-ng firmware. The old local spawn/ptrace route had already failed for the bundled services on 13.60.
+- This fix has a GitHub Actions build check pending and has not yet been tested on console hardware. The published 2.5C stable release is unchanged.
+
 # etaHEN-NG 2.5C - Stable
 
 etaHEN-NG 2.5C builds on the [etaHEN/etaHEN 2.5B source](https://github.com/etaHEN/etaHEN), the parent of this fork. It keeps the inherited etaHEN Toolbox and services while maintaining the kstuff-ng integration, firmware-aware ShellUI port, and overlay work in this fork.
