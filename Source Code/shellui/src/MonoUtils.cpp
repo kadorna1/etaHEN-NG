@@ -1316,7 +1316,7 @@ void generate_cheats_xml(std::string &new_xml, std::string& not_open_tid, bool r
   std::string dl_cheats = R"(<list id="id_selected_cheats_repo" title="Cheats Repo Source" >
                    <list_item id="id_selected_cheats_repo_1" title="etaHEN PS5 Cheats repo" value="0"/>
                    <list_item id="id_selected_cheats_repo_2" title="GoldHEN PS4 Cheats repo" value="1"/>
-                   <list_item id="id_selected_cheats_repo_3" title="HEN Cheats Collection by TeeKay87 (PS4/PS5)" value="2"/>
+                   <list_item id="id_selected_cheats_repo_3" title="HEN Cheats Collection by TeeKay87 - PS4/PS5" value="2"/>
                  </list>
                 <button id="id_dl_cheats" title="Download/Update Cheats" second_title="Downloads the latest cheats from the selected GitHub repo"/>)";
 
