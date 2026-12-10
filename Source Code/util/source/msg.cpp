@@ -545,29 +545,55 @@ void handleIPC(struct clientArgs *client, std::string &inputStr,
   case BREW_UTIL_DOWNLOAD_CHEATS: {
     json_t const *target_repo_property = json_getProperty(my_json, "repo");
     int repo = json_getInteger(target_repo_property);
+    const char *repo_name = nullptr;
+    const char *zip_url = nullptr;
+    switch (repo) {
+      case 0:
+        repo_name = "etaHEN PS5";
+        zip_url = "https://api.github.com/repos/etaHEN/PS5_Cheats/zipball";
+        break;
+      case 1:
+        repo_name = "GoldHEN PS4";
+        zip_url = "https://api.github.com/repos/GoldHEN/GoldHEN_Cheat_Repository/zipball";
+        break;
+      case 2:
+        repo_name = "HEN Cheats Collection by TeeKay87";
+        zip_url = "https://api.github.com/repos/TeeKay87/HEN-Cheats-Collection/zipball";
+        break;
+      default:
+        etaHEN_log("Invalid cheats repository: %d", repo);
+        reply(sender_app, true);
+        break;
+    }
+    if (!zip_url)
+      break;
 
-    if(!check_for_new_commit(repo)){
+    char latest_commit[64] = {};
+
+    if(!check_for_new_commit(repo, latest_commit, sizeof(latest_commit))){
       etaHEN_log("Failed to check for new commit or is up to date");
       reply(sender_app, false);
       break;
     }
-    notify(true, "Downloading the latest %s Cheats repo....", repo ? "GoldHEN PS4" : "etaHEN PS5");
-    if (!download_file(repo ? "https://api.github.com/repos/GoldHEN/GoldHEN_Cheat_Repository/zipball" : "https://api.github.com/repos/etaHEN/PS5_Cheats/zipball",
-                       "/data/etaHEN/cheats.zip")) {
+    notify(true, "Downloading the latest %s Cheats repo....", repo_name);
+    if (!download_file(zip_url, "/data/etaHEN/cheats.zip")) {
       etaHEN_log("Failed to download cheats");
       reply(sender_app, true);
       break;
     }
     etaHEN_log("Extracting Zip to the cheats folder");
-    if (!extract_zip("/data/etaHEN/cheats.zip", "/data/etaHEN/cheats")) {
+    if (!extract_zip("/data/etaHEN/cheats.zip", "/data/etaHEN/cheats", repo == 2)) {
       etaHEN_log("Failed to extract zip");
+      unlink("/data/etaHEN/cheats.zip");
       reply(sender_app, true);
       break;
     }
 
     unlink("/data/etaHEN/cheats.zip");
     MakeInitialCheatCache(NULL);
-    notify(true, "Successfully updated & refreshed the etaHEN Cheats with the latest cheats repo");
+    if (!save_cheat_commit_hash(repo, latest_commit))
+      etaHEN_log("Could not save %s cheat source revision", repo_name);
+    notify(true, "Successfully updated & refreshed etaHEN Cheats from %s", repo_name);
     reply(sender_app, false);
     break;
   }

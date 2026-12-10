@@ -33,9 +33,9 @@ along with this program; see the file COPYING. If not, see
 #define NET_HEAP_SIZE	(32 * 1024)
 #define MAX_CONCURRENT_REQUEST	(4)
 #define PRIVATE_CA_CERT_NUM		(0)
-#define COMMIT_HASH_FILE "/data/etaHEN/cheat_commit_hash.txt"
 #define ETAHEN_GITHUB_API_URL "https://api.github.com/repos/etaHEN/PS5_Cheats/commits"
 #define GOLDHEN_GITHUB_API_URL "https://api.github.com/repos/GoldHEN/GoldHEN_Cheat_Repository/commits"
+#define HEN_COLLECTION_GITHUB_API_URL "https://api.github.com/repos/TeeKay87/HEN-Cheats-Collection/commits?path=cheats"
 
 uint64_t sceKernelGetProcessTime(void);
 
@@ -306,8 +306,24 @@ static void ensure_directory(const char* path) {
     }
 }
 
+static bool safe_relative_zip_path(const char *path) {
+    if (!path || !*path || *path == '/' || strchr(path, '\\'))
+        return false;
+    for (const char *segment = path; *segment;) {
+        const char *slash = strchr(segment, '/');
+        size_t length = slash ? (size_t)(slash - segment) : strlen(segment);
+        if (!length || (length == 1 && segment[0] == '.') ||
+            (length == 2 && segment[0] == '.' && segment[1] == '.'))
+            return false;
+        if (!slash)
+            break;
+        segment = slash + 1;
+    }
+    return true;
+}
+
 // Simple function to extract a zip file
-bool extract_zip(const char* zip_path, const char* extract_dir) {
+bool extract_zip(const char* zip_path, const char* extract_dir, bool strip_cheats_root) {
     unzFile zip = unzOpen(zip_path);
     if (!zip) {
         etaHEN_log("Failed to open zip file: %s", zip_path);
@@ -333,6 +349,7 @@ bool extract_zip(const char* zip_path, const char* extract_dir) {
     // Count total files for progress reporting
     int total_files = 0;
     int processed_files = 0;
+    bool extraction_ok = true;
 
     // First pass - count files
     do {
@@ -363,10 +380,20 @@ bool extract_zip(const char* zip_path, const char* extract_dir) {
 
     // Get the root folder name (first entry)
     unz_file_info file_info;
-    unzGetCurrentFileInfo(zip, &file_info, filename, sizeof(filename), NULL, 0, NULL, 0);
+    filename[0] = '\0';
+    if (unzGetCurrentFileInfo(zip, &file_info, filename, sizeof(filename),
+                              NULL, 0, NULL, 0) != UNZ_OK ||
+        file_info.size_filename >= sizeof(filename)) {
+        unzClose(zip);
+        return false;
+    }
     char* first_slash = strchr(filename, '/');
     if (first_slash) {
         root_folder_len = first_slash - filename + 1;
+        if (root_folder_len >= (int)sizeof(root_folder)) {
+            unzClose(zip);
+            return false;
+        }
         strncpy(root_folder, filename, root_folder_len);
         root_folder[root_folder_len] = '\0';
         etaHEN_log("Detected root folder: %s", root_folder);
@@ -376,7 +403,14 @@ bool extract_zip(const char* zip_path, const char* extract_dir) {
     unzGoToFirstFile(zip);
 
     do {
-        unzGetCurrentFileInfo(zip, &file_info, filename, sizeof(filename), NULL, 0, NULL, 0);
+        filename[0] = '\0';
+        if (unzGetCurrentFileInfo(zip, &file_info, filename, sizeof(filename),
+                                  NULL, 0, NULL, 0) != UNZ_OK ||
+            file_info.size_filename >= sizeof(filename) || !filename[0]) {
+            etaHEN_log("Skipping an invalid cheat archive path");
+            extraction_ok = false;
+            continue;
+        }
 
         // Skip the root folder if needed
         char* actual_filename = filename;
@@ -388,8 +422,31 @@ bool extract_zip(const char* zip_path, const char* extract_dir) {
             }
         }
 
+        // TeeKay87's archive has an extra cheats/ directory. Keep only its
+        // etaHEN-compatible formats and place them beside the existing ones.
+        if (strip_cheats_root) {
+            if (strncmp(actual_filename, "cheats/", 7) != 0)
+                continue;
+            actual_filename += 7;
+            if (strncmp(actual_filename, "json/", 5) != 0 &&
+                strncmp(actual_filename, "mc4/", 4) != 0 &&
+                strncmp(actual_filename, "shn/", 4) != 0)
+                continue;
+        }
+
+        if (!safe_relative_zip_path(actual_filename)) {
+            etaHEN_log("Rejected unsafe cheat archive path: %s", actual_filename);
+            extraction_ok = false;
+            continue;
+        }
+
         // Create the output path
-        snprintf(full_path, sizeof(full_path), "%s/%s", extract_dir, actual_filename);
+        if (snprintf(full_path, sizeof(full_path), "%s/%s", extract_dir,
+                     actual_filename) >= (int)sizeof(full_path)) {
+            etaHEN_log("Skipping an overlong cheat archive path");
+            extraction_ok = false;
+            continue;
+        }
 
         // Check if this is a directory
         if (filename[strlen(filename) - 1] == '/') {
@@ -410,6 +467,7 @@ bool extract_zip(const char* zip_path, const char* extract_dir) {
         // Extract the file
         if (unzOpenCurrentFile(zip) != UNZ_OK) {
             etaHEN_log("Failed to open file in zip");
+            extraction_ok = false;
             continue;
         }
 
@@ -417,6 +475,7 @@ bool extract_zip(const char* zip_path, const char* extract_dir) {
         int out = open(full_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (out == -1) {
             etaHEN_log("Failed to create output file: %s (error: %d)", full_path, errno);
+            extraction_ok = false;
             unzCloseCurrentFile(zip);
             continue;
         }
@@ -424,11 +483,21 @@ bool extract_zip(const char* zip_path, const char* extract_dir) {
         char buffer[8192];
         int bytes;
         while ((bytes = unzReadCurrentFile(zip, buffer, sizeof(buffer))) > 0) {
-            write(out, buffer, bytes);
+            if (write(out, buffer, bytes) != bytes) {
+                extraction_ok = false;
+                break;
+            }
         }
+        if (bytes < 0)
+            extraction_ok = false;
 
         close(out);
-        unzCloseCurrentFile(zip);
+        if (unzCloseCurrentFile(zip) != UNZ_OK)
+            extraction_ok = false;
+        if (!extraction_ok) {
+            unlink(full_path);
+            break;
+        }
 
         // Increment processed files count
         processed_files++;
@@ -448,14 +517,14 @@ bool extract_zip(const char* zip_path, const char* extract_dir) {
     } while (unzGoToNextFile(zip) == UNZ_OK);
 
     // Final notification
-    snprintf(notifyMsg, sizeof(notifyMsg),
-        "Cheats Extraction complete (%d files)",
-        processed_files);
+    snprintf(notifyMsg, sizeof(notifyMsg), extraction_ok && processed_files > 0
+        ? "Cheats extraction complete (%d entries)"
+        : "Cheats extraction failed (%d entries processed)", processed_files);
     notify(true, notifyMsg);
     etaHEN_log("%s", notifyMsg);
 
     unzClose(zip);
-    return true;
+    return extraction_ok && processed_files > 0;
 }
 
 // Function to extract SHA from JSON response
@@ -509,9 +578,20 @@ static bool extract_commit_sha(const char* json_data, char* sha_buffer, size_t b
     return true;
 }
 
-// Function to read stored commit hash from file
-static bool read_stored_commit_hash(char* hash_buffer, size_t buffer_size) {
-    int fd = sceKernelOpen(COMMIT_HASH_FILE, O_RDONLY, 0);
+static bool cheat_commit_hash_path(int repo, char *path, size_t path_size) {
+    if (repo < 0 || repo > 2)
+        return false;
+    int written = snprintf(path, path_size,
+                           "/data/etaHEN/cheat_commit_hash_%d.txt", repo);
+    return written > 0 && (size_t)written < path_size;
+}
+
+// Keep update state separate so selecting a different source downloads it.
+static bool read_stored_commit_hash(int repo, char* hash_buffer, size_t buffer_size) {
+    char path[80];
+    if (!cheat_commit_hash_path(repo, path, sizeof(path)))
+        return false;
+    int fd = sceKernelOpen(path, O_RDONLY, 0);
     if (fd < 0) {
         etaHEN_log("No stored commit hash file found");
         return false;
@@ -539,8 +619,11 @@ static bool read_stored_commit_hash(char* hash_buffer, size_t buffer_size) {
 }
 
 // Function to write commit hash to file
-static bool write_commit_hash(const char* hash) {
-    int fd = sceKernelOpen(COMMIT_HASH_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+bool save_cheat_commit_hash(int repo, const char* hash) {
+    char path[80];
+    if (!hash || !cheat_commit_hash_path(repo, path, sizeof(path)))
+        return false;
+    int fd = sceKernelOpen(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) {
         etaHEN_log("Failed to open commit hash file for writing: 0x%08X", fd);
         return false;
@@ -559,17 +642,23 @@ static bool write_commit_hash(const char* hash) {
 }
 
 // Main function to check for new commits
-bool check_for_new_commit(int repo) {
+bool check_for_new_commit(int repo, char *latest_commit, size_t latest_commit_size) {
     char* json_data = NULL;
-    char latest_commit[64] = {0};
     char stored_commit[64] = {0};
     bool has_new_commit = false;
+
+    if (!latest_commit || latest_commit_size < 41 || repo < 0 || repo > 2)
+        return false;
+    latest_commit[0] = '\0';
     
     etaHEN_log("Checking for new commits...");
     notify(true, "Checking for updates to the cheats repo...");
     
     // Download the latest commit information
-    json_data = download_json(repo ? GOLDHEN_GITHUB_API_URL : ETAHEN_GITHUB_API_URL);
+    const char *commit_url = repo == 0 ? ETAHEN_GITHUB_API_URL :
+                             repo == 1 ? GOLDHEN_GITHUB_API_URL :
+                                         HEN_COLLECTION_GITHUB_API_URL;
+    json_data = download_json(commit_url);
     if (!json_data) {
         etaHEN_log("Failed to download commit information from GitHub API");
         notify(true, "Failed to check the cheats repo for updates\nCheck your Connection and try again");
@@ -577,7 +666,7 @@ bool check_for_new_commit(int repo) {
     }
     
     // Extract the latest commit SHA
-    if (!extract_commit_sha(json_data, latest_commit, sizeof(latest_commit))) {
+    if (!extract_commit_sha(json_data, latest_commit, latest_commit_size)) {
         etaHEN_log("Failed to extract commit SHA from JSON response");
         notify(true, "Failed to parse update information\nUsing existing cheats repo");
         free(json_data);
@@ -585,7 +674,7 @@ bool check_for_new_commit(int repo) {
     }
     
     // Read the stored commit hash
-    bool has_stored_hash = read_stored_commit_hash(stored_commit, sizeof(stored_commit));
+    bool has_stored_hash = read_stored_commit_hash(repo, stored_commit, sizeof(stored_commit));
     if (!has_stored_hash) {
         etaHEN_log("No stored commit hash - treating as new commit");
         has_new_commit = true;
@@ -600,11 +689,8 @@ bool check_for_new_commit(int repo) {
         }
     }
     
-    // If there's a new commit, store the new hash
+    // Store the hash only after the archive has downloaded and extracted.
     if (has_new_commit) {
-        if (!write_commit_hash(latest_commit)) {
-            etaHEN_log("Warning: Failed to store new commit hash");
-        }
         notify(true, "New cheats update found!\nDownloading latest version...");
     } else {
         notify(true, "Cheats repo is up to date!");

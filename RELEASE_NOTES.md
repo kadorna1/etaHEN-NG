@@ -1,3 +1,8 @@
+# Unreleased changes since 2.5D
+
+- kadorna1: Added [TeeKay87's HEN Cheats Collection](https://github.com/TeeKay87/HEN-Cheats-Collection) to the Toolbox cheats source selector. The downloader extracts its `cheats/{json,mc4,shn}` folders into etaHEN's existing layout, tracks revisions per source, and records a new revision only after a successful download and extraction.
+- kadorna1: Added verified caches for portable host build tools, PS5 Payload SDK v0.43, and SQLite. Cache keys track the runner image, package candidates, and pinned source checksums. A cold and a cache-hit GitHub Actions build both passed.
+
 # etaHEN-NG 2.5D - Stable
 
 Version 2.5D follows the [2.5C release](https://github.com/kadorna1/etaHEN-NG/releases/tag/v2.5C). It includes the startup autoload, game overlay, and Settings row changes below. The project owner confirmed these features on a PS5 running firmware 13.60; the tagged ELF is also built and checksum-verified by GitHub Actions.

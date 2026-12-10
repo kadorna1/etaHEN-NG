@@ -1441,7 +1441,12 @@ void* download_cheats_thr(void*){
         return nullptr;
     }
     cheat_action_in_progress = true;
-    notify("Preparing to download the %s cheats repo...", global_conf.selected_cheats_repo == CHEATS_REPO_ETAHEN ? "etaHEN PS5" : "GoldHEN PS4");
+    const char *repo_name = global_conf.selected_cheats_repo == CHEATS_REPO_ETAHEN
+                                ? "etaHEN PS5"
+                                : global_conf.selected_cheats_repo == CHEATS_REPO_GOLDHEN
+                                      ? "GoldHEN PS4"
+                                      : "HEN Cheats Collection";
+    notify("Preparing to download the %s cheats repo...", repo_name);
     IPC_Client& util_ipc = IPC_Client::getInstance(true);
     // daemon shows notification when done
     util_ipc.Cheats_Action(DOWNLOAD_CHEATS, global_conf.selected_cheats_repo);
@@ -2022,8 +2027,10 @@ int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
         shellui_log("Start option: %d", StartOption);
     }
     else if (id == "id_selected_cheats_repo") {
-        selected_cheats_repo = static_cast<cheats_repo_source>(atoi(value.c_str()));
-        shellui_log("Selected cheats repo: %s", selected_cheats_repo == CHEATS_REPO_ETAHEN ? "etaHEN PS5" : "GoldHEN PS4");
+        const int repo = atoi(value.c_str());
+        if (repo >= CHEATS_REPO_ETAHEN && repo <= CHEATS_REPO_HEN_COLLECTION)
+            selected_cheats_repo = static_cast<cheats_repo_source>(repo);
+        shellui_log("Selected cheats repo: %d", selected_cheats_repo);
     }
     else if (id == "id_lite_mode") {
         if (atoi(value.c_str()) == lite_mode) {
@@ -2737,7 +2744,8 @@ int OnPreCreate_Hook(MonoObject* Instance, MonoObject* element) {
         s_MonoText = mono_string_new(Root_Domain, DPI_v2 ?  "1" : "0");
     }
     else if (id == "id_selected_cheats_repo") {
-        s_MonoText = mono_string_new(Root_Domain, global_conf.selected_cheats_repo ? "1" : "0");
+        s_MonoText = mono_string_new(Root_Domain,
+                                    std::to_string(global_conf.selected_cheats_repo).c_str());
     }
     else if (id == "id_start_opt") {
         int opt = global_conf.start_option;

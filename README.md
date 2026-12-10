@@ -8,6 +8,11 @@ etaHEN-NG is a community fork of the [etaHEN/etaHEN](https://github.com/etaHEN/e
 
 **Current release: etaHEN-NG 2.5D (stable)**
 
+## Development changes since 2.5D
+
+- Added [TeeKay87's HEN Cheats Collection](https://github.com/TeeKay87/HEN-Cheats-Collection) as a third Cheats Repo Source option. Its PS4 and PS5 JSON, MC4, and SHN files install into etaHEN's existing cheats folders. Each source has separate update tracking, and a failed download can be retried.
+- GitHub Actions now verifies and reuses cached host tools, PS5 Payload SDK v0.43, and SQLite on subsequent builds. The published 2.5D artifact predates these development changes.
+
 ## 2.5D changes
 
 - Startup autoload waits until the Toolbox has finished starting and kstuff-ng is still ready. Marked `.elf` and `.plugin` payloads load through the first-hop loader on supported kstuff-ng firmware.

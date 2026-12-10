@@ -200,7 +200,8 @@ enum Cheats_Shortcut{
 
  enum cheats_repo_source{
     CHEATS_REPO_ETAHEN = 0,
-    CHEATS_REPO_GOLDHEN
+    CHEATS_REPO_GOLDHEN,
+    CHEATS_REPO_HEN_COLLECTION
  };
 
 typedef struct etaHENSettings_t
