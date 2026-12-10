@@ -17,14 +17,15 @@ row on firmware 13.60. The workflow applies
 startup readiness protocol and firmware-specific security-flag copy path,
 then runs firmware consistency checks before compiling.
 
-The workflow checks the current Ubuntu package candidates against the installed
-host tools and installs only missing or outdated packages. It caches downloaded
-APT packages under a key that includes the runner image and candidate versions.
+The workflow uses the base runner's compiler, linker, and common utilities. It
+checks Ubuntu candidate versions for CMake, Ninja, NASM, YASM, and CMake's
+shared libraries, then restores those tools as a portable cache keyed by the
+runner image and package versions. A cold run downloads and extracts the signed
+Ubuntu packages into a private build prefix; later runs verify the files and
+reuse that prefix without installing packages into the fresh VM.
 The SDK and SQLite build share a separate cache keyed by their pinned SHA-256
 digests; a cache hit is used only after both source archives and the extracted
-SDK/compiler, SQLite header, and library pass integrity checks. GitHub-hosted
-runners start from a fresh VM, so an APT package absent from the runner image
-still needs installation, using its cached download when available.
+SDK/compiler, SQLite header, and library pass integrity checks.
 
 ## Firmware detection and offset selection
 

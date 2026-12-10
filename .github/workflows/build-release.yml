@@ -39,44 +39,54 @@ jobs:
       - name: Check available host build tool versions
         run: |
           sudo apt-get update -qq
-          mkdir -p "$RUNNER_TEMP/apt-archives/partial"
+          for tool in gcc g++ make ar ld clang-18 ld.lld-18 python3 xz unzip curl; do
+            command -v "$tool" >/dev/null
+          done
           {
             printf '# runner image: %s %s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
-            for package in build-essential binutils clang-18 lld-18 llvm-18 nasm yasm cmake ninja-build python3 xz-utils unzip curl; do
+            for package in cmake cmake-data libjsoncpp25 librhash0 nasm ninja-build yasm; do
               candidate="$(apt-cache policy "$package" | awk '$1 == "Candidate:" { print $2; exit }')"
               test -n "$candidate" && test "$candidate" != '(none)'
               printf '%s=%s\n' "$package" "$candidate"
             done
           } > .github/host-tool-versions.txt
 
-      - name: Restore host package downloads
+      - name: Restore portable host build tools
+        id: host_tools_cache
         uses: actions/cache@v6
         with:
-          path: ${{ runner.temp }}/apt-archives
-          key: host-apt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/host-tool-versions.txt') }}
+          path: |
+            ${{ runner.temp }}/host-tools
+            ${{ runner.temp }}/host-tool-debs
+          key: host-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/host-tool-versions.txt') }}-v1
 
-      - name: Install missing or outdated host build tools
+      - name: Verify or assemble portable host build tools
         run: |
-          missing=()
-          while IFS='=' read -r package expected; do
-            [[ "$package" == \#* ]] && continue
-            installed="$(dpkg-query -W -f='${Version}' "$package" 2>/dev/null || true)"
-            if [[ "$installed" != "$expected" ]]; then
-              missing+=("$package")
-            fi
-          done < .github/host-tool-versions.txt
-          if ((${#missing[@]})); then
-            mkdir -p "$RUNNER_TEMP/apt-archives/partial"
-            sudo apt-get -o Dir::Cache::archives="$RUNNER_TEMP/apt-archives" \
-              install -y --no-install-recommends "${missing[@]}"
-            sudo chmod -R a+rX "$RUNNER_TEMP/apt-archives"
+          prefix="$RUNNER_TEMP/host-tools"
+          debs="$RUNNER_TEMP/host-tool-debs"
+          if [[ '${{ steps.host_tools_cache.outputs.cache-hit }}' == 'true' ]] && \
+             cmp -s .github/host-tool-versions.txt "$prefix/versions.txt" && \
+             (cd "$prefix" && sha256sum --check --status manifest.sha256); then
+            echo 'Portable host tools cache verified.'
           else
-            echo 'All host build tools match the current package candidates.'
+            rm -rf "$prefix" "$debs"
+            mkdir -p "$prefix" "$debs"
+            while IFS='=' read -r package expected; do
+              [[ "$package" == \#* ]] && continue
+              (cd "$debs" && apt-get download "$package=$expected")
+            done < .github/host-tool-versions.txt
+            for deb in "$debs"/*.deb; do
+              dpkg-deb -x "$deb" "$prefix"
+            done
+            cp .github/host-tool-versions.txt "$prefix/versions.txt"
+            (cd "$prefix" && find usr -type f -print0 | sort -z | xargs -0 sha256sum > manifest.sha256)
           fi
-          while IFS='=' read -r package expected; do
-            [[ "$package" == \#* ]] && continue
-            test "$(dpkg-query -W -f='${Version}' "$package")" = "$expected"
-          done < .github/host-tool-versions.txt
+          for tool in cmake ninja nasm yasm; do
+            test -x "$prefix/usr/bin/$tool"
+          done
+          echo "$prefix/usr/bin" >> "$GITHUB_PATH"
+          echo "LD_LIBRARY_PATH=$prefix/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+          LD_LIBRARY_PATH="$prefix/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$prefix/usr/bin/cmake" --version
 
       - name: Restore pinned SDK and SQLite cache
         id: sdk_sqlite_cache
