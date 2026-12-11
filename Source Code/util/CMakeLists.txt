@@ -53,6 +53,13 @@ message("========== build: ${PROJECT_NAME} ==========")
 
 
 file(GLOB SrcFiles ${D_SRC}/*.c ${D_SRC}/mc4decrypter/*.c ${D_SRC}/*.cpp ${D_SRC}/../include/*.h ${D_SRC}/../include/*.hpp ${D_SRC}/*.s ${D_SRC}/../../extern/tiny-json/*.cpp ${D_SRC}/../../extern/tiny-json/*.hpp ${D_SRC}/../../extern/cJSON/*.cpp ${D_SRC}/../../extern/pugixml-1.15/*.cpp ${D_SRC}/../../extern/cJSON/*.hpp ${D_SRC}/../../lib/backtrace.cpp)
+file(GLOB CheatArchiveSources ${D_SRC}/../../extern/libarchive-ps5/libarchive/*.c)
+add_library(cheat_archive STATIC ${CheatArchiveSources})
+target_include_directories(cheat_archive PRIVATE
+    ${D_SRC}/../../extern/libarchive-ps5
+    ${D_SRC}/../../extern/libarchive-ps5/libarchive)
+target_compile_definitions(cheat_archive PRIVATE HAVE_CONFIG_H)
+target_compile_options(cheat_archive PRIVATE -Wno-error)
 
 set(CMAKE_C_FLAGS "--target=x86_64-sie-ps5 -DPPR -DPS5 -DPS5_FW_VERSION=${V_FW} ")
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wno-keyword-macro -fPIC -fPIE -march=znver2 -Wall -Werror -fstack-protector-all -Wno-unused-const-variable")
@@ -61,10 +68,12 @@ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -O0")
 
 target_sources(${PROJECT_NAME} PRIVATE ${SrcFiles})
 # common_utils.c embeds assets/elfldr.elf through inline assembly
-target_include_directories(${PROJECT_NAME} PRIVATE "${D_CWD}/include" "${D_CWD}")
+target_include_directories(${PROJECT_NAME} PRIVATE "${D_CWD}/include" "${D_CWD}"
+    "${D_SRC}/../../extern/libarchive-ps5/libarchive")
 target_link_directories	(${PROJECT_NAME} PUBLIC "${PROJECT_ROOT}/lib")
 add_dependencies(${PROJECT_NAME} hijacker NineS)
 target_link_libraries(${PROJECT_NAME} PUBLIC 
+    cheat_archive
     hijacker 
     SceLibcInternal 
     SceSystemService 

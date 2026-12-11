@@ -245,7 +245,8 @@ bool IniliatizeHTTP(void);
 bool download_file(const char *url, const char *dst);
 bool check_for_new_commit(int repo, char *latest_commit, size_t latest_commit_size);
 bool save_cheat_commit_hash(int repo, const char *hash);
-bool extract_zip(const char *zip_path, const char *extract_dir, bool strip_cheats_root);
+bool extract_zip(const char *zip_path, const char *extract_dir, int repo);
+bool extract_spfi_zip(const char *zip_path, const char *extract_dir);
 
 
 /*============ Back up JB server ==============*/

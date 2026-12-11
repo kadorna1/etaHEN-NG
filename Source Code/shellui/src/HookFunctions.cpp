@@ -1435,39 +1435,42 @@ void* load_ps5debug_thr(void*){
     return nullptr;
 }
 void* download_cheats_thr(void*){
-    if(cheat_action_in_progress){
+    if(cheat_action_in_progress.exchange(true)){
         notify("Cheat action already in progress, please wait for it to complete...");
         pthread_exit(nullptr);
         return nullptr;
     }
-    cheat_action_in_progress = true;
-    const char *repo_name = global_conf.selected_cheats_repo == CHEATS_REPO_ETAHEN
-                                ? "etaHEN PS5"
-                                : global_conf.selected_cheats_repo == CHEATS_REPO_GOLDHEN
-                                      ? "GoldHEN PS4"
-                                      : "HEN Cheats Collection";
+    const cheats_repo_source repo = global_conf.selected_cheats_repo;
+    const char *repo_name = "unknown";
+    switch (repo) {
+      case CHEATS_REPO_ETAHEN: repo_name = "etaHEN PS5"; break;
+      case CHEATS_REPO_GOLDHEN: repo_name = "GoldHEN PS4"; break;
+      case CHEATS_REPO_HEN_COLLECTION: repo_name = "HEN Cheats Collection"; break;
+      case CHEATS_REPO_SPFI970: repo_name = "spfi970 PS5"; break;
+      case CHEATS_REPO_SHAMBHALA222: repo_name = "Shambhala222 PS5"; break;
+      case CHEATS_REPO_KYLIN_CORE: repo_name = "Kylin Core"; break;
+    }
     notify("Preparing to download the %s cheats repo...", repo_name);
     IPC_Client& util_ipc = IPC_Client::getInstance(true);
     // daemon shows notification when done
-    util_ipc.Cheats_Action(DOWNLOAD_CHEATS, global_conf.selected_cheats_repo);
+    util_ipc.Cheats_Action(DOWNLOAD_CHEATS, repo);
     
-    cheat_action_in_progress = false;
+    cheat_action_in_progress.store(false);
     pthread_exit(nullptr);
     return nullptr;
 }
 
 void* reload_cheats_thr(void*){
-    if(cheat_action_in_progress){
+    if(cheat_action_in_progress.exchange(true)){
         notify("Cheat action already in progress, please wait for it to complete...");
         pthread_exit(nullptr);
         return nullptr;
     }
-    cheat_action_in_progress = true;
     IPC_Client& util_ipc = IPC_Client::getInstance(true);
     if (util_ipc.Cheats_Action(RELOAD_CHEATS, 0)) 
        notify("The Cheats have been Cache and cheats list has been successfully reloaded");
 
-    cheat_action_in_progress = false;
+    cheat_action_in_progress.store(false);
     pthread_exit(nullptr);
     return nullptr;
 }
@@ -2028,7 +2031,7 @@ int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
     }
     else if (id == "id_selected_cheats_repo") {
         const int repo = atoi(value.c_str());
-        if (repo >= CHEATS_REPO_ETAHEN && repo <= CHEATS_REPO_HEN_COLLECTION)
+        if (repo >= CHEATS_REPO_ETAHEN && repo <= CHEATS_REPO_KYLIN_CORE)
             selected_cheats_repo = static_cast<cheats_repo_source>(repo);
         shellui_log("Selected cheats repo: %d", selected_cheats_repo);
     }

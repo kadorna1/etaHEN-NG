@@ -25,6 +25,8 @@ along with this program; see the file COPYING. If not, see
 #include <stdbool.h>
 #include <libhttp2.h>
 #include <minizip/unzip.h>
+#include <archive.h>
+#include <archive_entry.h>
 #include "../extern/tiny-json/tiny-json.hpp"
 
 #define TEST_USER_AGENT "etaHEN_Downloader"
@@ -36,6 +38,9 @@ along with this program; see the file COPYING. If not, see
 #define ETAHEN_GITHUB_API_URL "https://api.github.com/repos/etaHEN/PS5_Cheats/commits"
 #define GOLDHEN_GITHUB_API_URL "https://api.github.com/repos/GoldHEN/GoldHEN_Cheat_Repository/commits"
 #define HEN_COLLECTION_GITHUB_API_URL "https://api.github.com/repos/TeeKay87/HEN-Cheats-Collection/commits?path=cheats"
+#define SPFI970_GITHUB_API_URL "https://api.github.com/repos/spfi970/PS5_etaHEN_Cheat_Repository/commits?path=mc4"
+#define SHAMBHALA222_GITHUB_API_URL "https://api.github.com/repos/Shambhala222/PS5_Cheats/commits?path=mc4"
+#define KYLIN_CORE_GITHUB_API_URL "https://api.github.com/repos/kylin-core/kylin-core-cheats/commits?path=titles"
 
 uint64_t sceKernelGetProcessTime(void);
 
@@ -322,8 +327,21 @@ static bool safe_relative_zip_path(const char *path) {
     return true;
 }
 
+// kadorna1: preserve a source's cheat alongside files from other repositories.
+static bool source_cheat_name(const char *basename, const char *extension,
+                              const char *source, char *out, size_t out_size) {
+    const char *dot = strrchr(basename, '.');
+    if (!dot || strcmp(dot, extension) != 0 || strchr(basename, '/') ||
+        strchr(basename, '\\') || (strncmp(basename, "PPSA", 4) != 0 &&
+        strncmp(basename, "CUSA", 4) != 0))
+        return false;
+    int n = snprintf(out, out_size, "%.*s_%s%s", (int)(dot - basename),
+                     basename, source, extension);
+    return n > 0 && (size_t)n < out_size;
+}
+
 // Simple function to extract a zip file
-bool extract_zip(const char* zip_path, const char* extract_dir, bool strip_cheats_root) {
+bool extract_zip(const char* zip_path, const char* extract_dir, int repo) {
     unzFile zip = unzOpen(zip_path);
     if (!zip) {
         etaHEN_log("Failed to open zip file: %s", zip_path);
@@ -422,9 +440,15 @@ bool extract_zip(const char* zip_path, const char* extract_dir, bool strip_cheat
             }
         }
 
-        // TeeKay87's archive has an extra cheats/ directory. Keep only its
-        // etaHEN-compatible formats and place them beside the existing ones.
-        if (strip_cheats_root) {
+        if (!safe_relative_zip_path(actual_filename)) {
+            etaHEN_log("Rejected unsafe cheat archive path: %s", actual_filename);
+            extraction_ok = false;
+            continue;
+        }
+
+        char mapped_filename[512];
+        // TeeKay87's archive has an extra cheats/ directory.
+        if (repo == 2) {
             if (strncmp(actual_filename, "cheats/", 7) != 0)
                 continue;
             actual_filename += 7;
@@ -433,11 +457,42 @@ bool extract_zip(const char* zip_path, const char* extract_dir, bool strip_cheat
                 strncmp(actual_filename, "shn/", 4) != 0)
                 continue;
         }
-
-        if (!safe_relative_zip_path(actual_filename)) {
-            etaHEN_log("Rejected unsafe cheat archive path: %s", actual_filename);
-            extraction_ok = false;
-            continue;
+        // Shambhala222 publishes ready-to-use MC4 files under mc4/.
+        else if (repo == 4) {
+            if (strncmp(actual_filename, "mc4/", 4) != 0 ||
+                strchr(actual_filename + 4, '/'))
+                continue;
+            char renamed[256];
+            if (!source_cheat_name(actual_filename + 4, ".mc4", "shambhala222",
+                                   renamed, sizeof(renamed)))
+                continue;
+            snprintf(mapped_filename, sizeof(mapped_filename), "mc4/%s", renamed);
+            actual_filename = mapped_filename;
+        }
+        // Kylin's generated JSON lives in titles/TID/VERSION/TID_VERSION.json.
+        // Import its preferred JSON only; MC4 and SHN are conversions of it.
+        else if (repo == 5) {
+            if (strncmp(actual_filename, "titles/", 7) != 0)
+                continue;
+            const char *tid = actual_filename + 7;
+            const char *tid_end = strchr(tid, '/');
+            const char *version = tid_end ? tid_end + 1 : NULL;
+            const char *version_end = version ? strchr(version, '/') : NULL;
+            const char *basename = version_end ? version_end + 1 : NULL;
+            if (!basename || strchr(basename, '/') || !*basename)
+                continue;
+            size_t tid_len = (size_t)(tid_end - tid);
+            size_t version_len = (size_t)(version_end - version);
+            if (strncmp(basename, tid, tid_len) != 0 || basename[tid_len] != '_' ||
+                strncmp(basename + tid_len + 1, version, version_len) != 0 ||
+                basename[tid_len + version_len + 1] != '.')
+                continue;
+            char renamed[256];
+            if (!source_cheat_name(basename, ".json", "kylin", renamed,
+                                   sizeof(renamed)))
+                continue;
+            snprintf(mapped_filename, sizeof(mapped_filename), "json/%s", renamed);
+            actual_filename = mapped_filename;
         }
 
         // Create the output path
@@ -525,6 +580,158 @@ bool extract_zip(const char* zip_path, const char* extract_dir, bool strip_cheat
 
     unzClose(zip);
     return extraction_ok && processed_files > 0;
+}
+
+// kadorna1: spfi970 distributes each trainer in a compressed RAR5 file inside
+// its GitHub ZIP. The PS5SX2/libarchive reader is used only for extraction;
+// the MC4 files retain their original author metadata and source-specific names.
+bool extract_spfi_zip(const char *zip_path, const char *extract_dir) {
+    unzFile zip = unzOpen(zip_path);
+    if (!zip || unzGoToFirstFile(zip) != UNZ_OK) {
+        if (zip) unzClose(zip);
+        etaHEN_log("Could not open spfi970 cheats archive");
+        return false;
+    }
+
+    char mc4_dir[1024];
+    if (snprintf(mc4_dir, sizeof(mc4_dir), "%s/mc4", extract_dir) >=
+        (int)sizeof(mc4_dir)) {
+        unzClose(zip);
+        return false;
+    }
+    ensure_directory(extract_dir);
+    ensure_directory(mc4_dir);
+
+    bool ok = true;
+    int rar_count = 0;
+    int cheat_count = 0;
+    int skipped_rars = 0;
+    char zip_name[512];
+    unz_file_info zip_info;
+    do {
+        zip_name[0] = '\0';
+        if (unzGetCurrentFileInfo(zip, &zip_info, zip_name, sizeof(zip_name),
+                                  NULL, 0, NULL, 0) != UNZ_OK ||
+            zip_info.size_filename >= sizeof(zip_name)) {
+            ok = false;
+            break;
+        }
+        const char *relative = strchr(zip_name, '/');
+        if (!relative) continue;
+        relative++;
+        if (strncmp(relative, "mc4/", 4) != 0 ||
+            !safe_relative_zip_path(relative) ||
+            strchr(relative + 4, '/') ||
+            strlen(relative) < 8 ||
+            strcmp(relative + strlen(relative) - 4, ".rar") != 0)
+            continue;
+        if (zip_info.uncompressed_size == 0 ||
+            zip_info.uncompressed_size > 2 * 1024 * 1024) {
+            ok = false;
+            break;
+        }
+
+        void *rar_data = malloc(zip_info.uncompressed_size);
+        if (!rar_data) { ok = false; break; }
+        if (unzOpenCurrentFile(zip) != UNZ_OK) {
+            free(rar_data);
+            ok = false;
+            break;
+        }
+        size_t received = 0;
+        while (received < zip_info.uncompressed_size) {
+            int n = unzReadCurrentFile(zip, (char *)rar_data + received,
+                                       zip_info.uncompressed_size - received);
+            if (n <= 0) break;
+            received += (size_t)n;
+        }
+        int zip_close = unzCloseCurrentFile(zip);
+        if (received != zip_info.uncompressed_size || zip_close != UNZ_OK) {
+            free(rar_data);
+            ok = false;
+            break;
+        }
+
+        struct archive *rar = archive_read_new();
+        if (!rar) { free(rar_data); ok = false; break; }
+        archive_read_support_format_rar(rar);
+        archive_read_support_format_rar5(rar);
+        if (archive_read_open_memory(rar, rar_data, received) != ARCHIVE_OK) {
+            etaHEN_log("Could not read RAR trainer %s: %s", relative,
+                       archive_error_string(rar));
+            archive_read_free(rar);
+            free(rar_data);
+            skipped_rars++;
+            continue;
+        }
+        rar_count++;
+        struct archive_entry *entry;
+        int entry_status;
+        bool rar_ok = true;
+        char source_name[32];
+        snprintf(source_name, sizeof(source_name), "spfi%08x",
+                 (unsigned int)zip_info.crc);
+        while ((entry_status = archive_read_next_header(rar, &entry)) == ARCHIVE_OK) {
+            const char *entry_path = archive_entry_pathname(entry);
+            if (!entry_path) { archive_read_data_skip(rar); continue; }
+            const char *basename = strrchr(entry_path, '/');
+            basename = basename ? basename + 1 : entry_path;
+            const char *backslash = strrchr(basename, '\\');
+            if (backslash) basename = backslash + 1;
+            char renamed[256];
+            if (!source_cheat_name(basename, ".mc4", source_name,
+                                   renamed, sizeof(renamed))) {
+                archive_read_data_skip(rar);
+                continue;
+            }
+            if (archive_entry_size(entry) < 0 ||
+                archive_entry_size(entry) > 2 * 1024 * 1024) {
+                rar_ok = false;
+                break;
+            }
+            char output_path[1024];
+            if (snprintf(output_path, sizeof(output_path), "%s/%s", mc4_dir,
+                         renamed) >= (int)sizeof(output_path)) {
+                rar_ok = false;
+                break;
+            }
+            int out = open(output_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            if (out < 0) { rar_ok = false; break; }
+            char buffer[8192];
+            la_ssize_t n;
+            while ((n = archive_read_data(rar, buffer, sizeof(buffer))) > 0) {
+                if (write(out, buffer, (size_t)n) != n) {
+                    rar_ok = false;
+                    break;
+                }
+            }
+            close(out);
+            if (n < 0 || !rar_ok) {
+                etaHEN_log("Failed to extract MC4 from %s: %s", relative,
+                           archive_error_string(rar));
+                unlink(output_path);
+                rar_ok = false;
+                break;
+            }
+            cheat_count++;
+        }
+        if (entry_status != ARCHIVE_EOF) rar_ok = false;
+        if (!rar_ok) {
+            etaHEN_log("Skipping unreadable RAR trainer %s: %s", relative,
+                       archive_error_string(rar));
+            skipped_rars++;
+        }
+        archive_read_free(rar);
+        free(rar_data);
+    } while (unzGoToNextFile(zip) == UNZ_OK);
+    unzClose(zip);
+    etaHEN_log("spfi970 extraction: %d MC4 files from %d RAR archives, %d skipped",
+               cheat_count, rar_count, skipped_rars);
+    notify(true, ok && cheat_count > 0
+                ? "Imported %d spfi970 MC4 trainers (%d locked/unreadable archives)"
+                : "Failed to import spfi970 MC4 trainers", cheat_count,
+           skipped_rars);
+    return ok && cheat_count > 0;
 }
 
 // Function to extract SHA from JSON response
@@ -647,7 +854,7 @@ bool check_for_new_commit(int repo, char *latest_commit, size_t latest_commit_si
     char stored_commit[64] = {0};
     bool has_new_commit = false;
 
-    if (!latest_commit || latest_commit_size < 41 || repo < 0 || repo > 2)
+    if (!latest_commit || latest_commit_size < 41 || repo < 0 || repo > 5)
         return false;
     latest_commit[0] = '\0';
     
@@ -655,9 +862,12 @@ bool check_for_new_commit(int repo, char *latest_commit, size_t latest_commit_si
     notify(true, "Checking for updates to the cheats repo...");
     
     // Download the latest commit information
-    const char *commit_url = repo == 0 ? ETAHEN_GITHUB_API_URL :
-                             repo == 1 ? GOLDHEN_GITHUB_API_URL :
-                                         HEN_COLLECTION_GITHUB_API_URL;
+    const char *commit_urls[] = {
+        ETAHEN_GITHUB_API_URL, GOLDHEN_GITHUB_API_URL,
+        HEN_COLLECTION_GITHUB_API_URL, SPFI970_GITHUB_API_URL,
+        SHAMBHALA222_GITHUB_API_URL, KYLIN_CORE_GITHUB_API_URL
+    };
+    const char *commit_url = commit_urls[repo];
     json_data = download_json(commit_url);
     if (!json_data) {
         etaHEN_log("Failed to download commit information from GitHub API");

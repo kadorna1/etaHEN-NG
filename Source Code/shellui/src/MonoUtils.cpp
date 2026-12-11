@@ -19,6 +19,7 @@ along with this program; see the file COPYING. If not, see
 #include "defs.h"
 #include "RemotePlay.h"
 #include <cstdint>
+#include <atomic>
 #include <pthread.h>
 #include <signal.h>
 #include <string.h>
@@ -57,6 +58,7 @@ int cheatEnabledMap[256];
 
 static const char *INI_PATH = "/user/data/etaHEN/config.ini";
 extern bool game_shortcut_activated_media;
+extern std::atomic_bool cheat_action_in_progress;
 
 
 // #include <user_service.h>
@@ -1317,6 +1319,9 @@ void generate_cheats_xml(std::string &new_xml, std::string& not_open_tid, bool r
                    <list_item id="id_selected_cheats_repo_1" title="etaHEN PS5 Cheats repo" value="0"/>
                    <list_item id="id_selected_cheats_repo_2" title="GoldHEN PS4 Cheats repo" value="1"/>
                    <list_item id="id_selected_cheats_repo_3" title="HEN Cheats Collection by TeeKay87 - PS4/PS5" value="2"/>
+                   <list_item id="id_selected_cheats_repo_4" title="spfi970 PS5 MC4 trainers" value="3"/>
+                   <list_item id="id_selected_cheats_repo_5" title="Shambhala222 PS5 MC4 trainers" value="4"/>
+                   <list_item id="id_selected_cheats_repo_6" title="Kylin Core PS4/PS5 cheats" value="5"/>
                  </list>
                 <button id="id_dl_cheats" title="Download/Update Cheats" second_title="Downloads the latest cheats from the selected GitHub repo"/>)";
 
@@ -1347,10 +1352,11 @@ void generate_cheats_xml(std::string &new_xml, std::string& not_open_tid, bool r
 
     running_tid = show_while_not_open ? not_open_tid : running_tid;
 
-    bool has_game_ver = client.GameVerFromTid(running_tid, game_ver);
+    bool cheats_updating = cheat_action_in_progress.load();
+    bool has_game_ver = !cheats_updating && client.GameVerFromTid(running_tid, game_ver);
     if (!has_game_ver)
     {
-      game_ver = "Unable to detect patch version";
+      game_ver = cheats_updating ? "Updating cheats" : "Unable to detect patch version";
     } 
 
     new_xml += "<setting_list id=\"" + list_id + "\" title=\"etaHEN Cheats - ";
@@ -1358,6 +1364,9 @@ void generate_cheats_xml(std::string &new_xml, std::string& not_open_tid, bool r
 
     if(!is_game_open && show_while_not_open)
       new_xml += R"(<label id="id_cheat_disclaimer" title=")" + running_tid + R"( is not currently running you wont be able to activate any cheats unless its open")" + R"( style="center"/>)";
+
+    new_xml += dl_cheats;
+    new_xml += reload_cheats;
 
     if (has_game_ver && client.GetGameCheats(running_tid, game_ver, cheat_info_json))
     {
@@ -1467,12 +1476,12 @@ void generate_cheats_xml(std::string &new_xml, std::string& not_open_tid, bool r
       free(json_data);
     }
     else{
-      if (has_game_ver)
+      if (cheats_updating)
+        new_xml += R"(<label id="id_cheats_status" title="Cheats update in progress; reopen this menu when it completes" style="center"/>)";
+      else if (has_game_ver)
         new_xml += R"(<label id="id_cheats_status" title="No cheats found for this title and patch version" style="center"/>)";
       else
         new_xml += R"(<label id="id_cheats_status" title="Unable to reach cheats service or detect game version" style="center"/>)";
-      new_xml += dl_cheats;
-      new_xml += reload_cheats;
     }
   }
 close:

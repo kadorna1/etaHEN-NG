@@ -356,7 +356,7 @@ public:
     }
 
     std::string json = "{\"tid\": \"" + tid + "\"}";
-    if (!IPCSendCommand(BREW_UTIL_GET_GAME_VER, out_ver, json, 3000)) {
+    if (!IPCSendCommand(BREW_UTIL_GET_GAME_VER, out_ver, json, 1500)) {
       shellui_log("Failed to get game version from tid");
       return false;
     }
@@ -387,7 +387,7 @@ public:
 
     std::string json =
         R"({"tid": ")" + tid + R"(", "version": ")" + ver + R"("}")";
-    if (!IPCSendCommand(BREW_UTIL_GET_GAME_CHEAT, cheats, json, 3000)) {
+    if (!IPCSendCommand(BREW_UTIL_GET_GAME_CHEAT, cheats, json, 1500)) {
       shellui_log("Failed to get cheats for %s", tid.c_str());
       return false;
     }
@@ -492,7 +492,8 @@ public:
     }
     std::string ipc_msg;
     std::string json = "{\"repo\": " + std::to_string(repo) + "}";
-    if (!IPCSendCommand(cmd, ipc_msg, json)) {
+    // These actions run in a worker thread and can download/extract large repos.
+    if (!IPCSendCommand(cmd, ipc_msg, json, 6 * 60 * 1000)) {
       return false;
     }
     return true;

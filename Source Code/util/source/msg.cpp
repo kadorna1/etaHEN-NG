@@ -560,6 +560,18 @@ void handleIPC(struct clientArgs *client, std::string &inputStr,
         repo_name = "HEN Cheats Collection by TeeKay87";
         zip_url = "https://api.github.com/repos/TeeKay87/HEN-Cheats-Collection/zipball";
         break;
+      case 3:
+        repo_name = "spfi970 PS5 MC4 trainers";
+        zip_url = "https://api.github.com/repos/spfi970/PS5_etaHEN_Cheat_Repository/zipball";
+        break;
+      case 4:
+        repo_name = "Shambhala222 PS5 MC4 trainers";
+        zip_url = "https://api.github.com/repos/Shambhala222/PS5_Cheats/zipball";
+        break;
+      case 5:
+        repo_name = "Kylin Core PS4/PS5 cheats";
+        zip_url = "https://api.github.com/repos/kylin-core/kylin-core-cheats/zipball";
+        break;
       default:
         etaHEN_log("Invalid cheats repository: %d", repo);
         reply(sender_app, true);
@@ -582,7 +594,10 @@ void handleIPC(struct clientArgs *client, std::string &inputStr,
       break;
     }
     etaHEN_log("Extracting Zip to the cheats folder");
-    if (!extract_zip("/data/etaHEN/cheats.zip", "/data/etaHEN/cheats", repo == 2)) {
+    bool extracted = repo == 3
+        ? extract_spfi_zip("/data/etaHEN/cheats.zip", "/data/etaHEN/cheats")
+        : extract_zip("/data/etaHEN/cheats.zip", "/data/etaHEN/cheats", repo);
+    if (!extracted) {
       etaHEN_log("Failed to extract zip");
       unlink("/data/etaHEN/cheats.zip");
       reply(sender_app, true);
