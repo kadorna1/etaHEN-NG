@@ -582,14 +582,62 @@ void handleIPC(struct clientArgs *client, std::string &inputStr,
 
     char latest_commit[64] = {};
 
-    if(!check_for_new_commit(repo, latest_commit, sizeof(latest_commit))){
-      etaHEN_log("Failed to check for new commit or is up to date");
-      reply(sender_app, false);
+    bool new_commit = check_for_new_commit(repo, latest_commit,
+                                           sizeof(latest_commit));
+    if (!latest_commit[0]) {
+      etaHEN_log("Could not check the latest commit for %s", repo_name);
+      reply(sender_app, true);
+      break;
+    }
+    // kadorna1: the archive only has a single ZIP timestamp. Fetch the
+    // per-file Git history manifest before importing and verify its revision.
+    char manifest_url[192], manifest_tmp[96], manifest_path[96];
+    snprintf(manifest_url, sizeof(manifest_url),
+             "https://raw.githubusercontent.com/kadorna1/etaHEN-NG/main/cheat-manifests/%d.tsv",
+             repo);
+    snprintf(manifest_tmp, sizeof(manifest_tmp),
+             "/data/etaHEN/cheat_manifest_%d.tsv.tmp", repo);
+    snprintf(manifest_path, sizeof(manifest_path),
+             "/data/etaHEN/cheat_manifest_%d.tsv", repo);
+    if (!new_commit) {
+      std::ifstream installed_manifest(manifest_path);
+      std::string line;
+      for (int i = 0; i < 3 && std::getline(installed_manifest, line); ++i) {}
+      if (line == std::string("# commit=") + latest_commit) {
+        reply(sender_app, false);
+        break;
+      }
+      etaHEN_log("Refreshing missing or stale file history for %s", repo_name);
+    }
+    if (!download_file(manifest_url, manifest_tmp)) {
+      etaHEN_log("Could not download cheat file history for %s", repo_name);
+      reply(sender_app, true);
+      break;
+    }
+    std::ifstream manifest(manifest_tmp);
+    std::string source_line, repository_line, commit_line, first_entry;
+    std::getline(manifest, source_line);
+    std::getline(manifest, repository_line);
+    std::getline(manifest, commit_line);
+    std::getline(manifest, first_entry);
+    manifest.close();
+    if (source_line != "# source=" + std::to_string(repo) ||
+        repository_line.rfind("# repository=", 0) != 0 ||
+        commit_line != std::string("# commit=") + latest_commit ||
+        first_entry.find('\t') == std::string::npos) {
+      etaHEN_log("Cheat file history for %s is stale or invalid: %s",
+                 repo_name, commit_line.c_str());
+      notify(true, "Cheat source history is updating. Try again later.");
+      unlink(manifest_tmp);
+      reply(sender_app, true);
       break;
     }
     notify(true, "Downloading the latest %s Cheats repo....", repo_name);
-    if (!download_file(zip_url, "/data/etaHEN/cheats.zip")) {
+    char archive_url[192];
+    snprintf(archive_url, sizeof(archive_url), "%s/%s", zip_url, latest_commit);
+    if (!download_file(archive_url, "/data/etaHEN/cheats.zip")) {
       etaHEN_log("Failed to download cheats");
+      unlink(manifest_tmp);
       reply(sender_app, true);
       break;
     }
@@ -600,11 +648,17 @@ void handleIPC(struct clientArgs *client, std::string &inputStr,
     if (!extracted) {
       etaHEN_log("Failed to extract zip");
       unlink("/data/etaHEN/cheats.zip");
+      unlink(manifest_tmp);
       reply(sender_app, true);
       break;
     }
 
     unlink("/data/etaHEN/cheats.zip");
+    if (rename(manifest_tmp, manifest_path) != 0) {
+      etaHEN_log("Could not install cheat file history for %s", repo_name);
+      reply(sender_app, true);
+      break;
+    }
     ReloadCheatsCache(NULL);
     if (!save_cheat_commit_hash(repo, latest_commit))
       etaHEN_log("Could not save %s cheat source revision", repo_name);

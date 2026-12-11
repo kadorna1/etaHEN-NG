@@ -330,14 +330,27 @@ static bool safe_relative_zip_path(const char *path) {
 // kadorna1: preserve a source's cheat alongside files from other repositories.
 static bool source_cheat_name(const char *basename, const char *extension,
                               const char *source, char *out, size_t out_size) {
-    const char *dot = strrchr(basename, '.');
-    if (!dot || strcmp(dot, extension) != 0 || strchr(basename, '/') ||
+    size_t name_len = strlen(basename);
+    size_t extension_len = strlen(extension);
+    if (name_len <= extension_len ||
+        strcmp(basename + name_len - extension_len, extension) != 0 ||
+        strchr(basename, '/') ||
         strchr(basename, '\\') || (strncmp(basename, "PPSA", 4) != 0 &&
         strncmp(basename, "CUSA", 4) != 0))
         return false;
-    int n = snprintf(out, out_size, "%.*s_%s%s", (int)(dot - basename),
+    int n = snprintf(out, out_size, "%.*s_%s%s",
+                     (int)(name_len - extension_len),
                      basename, source, extension);
     return n > 0 && (size_t)n < out_size;
+}
+
+// kadorna1: identify a trainer archive by its stable upstream path, not by
+// ZIP CRC (which changes whenever the archive content changes).
+static uint32_t cheat_path_hash(const char *path) {
+    uint32_t hash = 2166136261u;
+    for (const unsigned char *p = (const unsigned char *)path; *p; ++p)
+        hash = (hash ^ *p) * 16777619u;
+    return hash;
 }
 
 // Simple function to extract a zip file
@@ -447,26 +460,46 @@ bool extract_zip(const char* zip_path, const char* extract_dir, int repo) {
         }
 
         char mapped_filename[512];
-        // TeeKay87's archive has an extra cheats/ directory.
+        // Keep source files distinct so the cache can choose the newest
+        // upstream submission across repositories without overwriting either.
+        const char *source_suffix = NULL;
         if (repo == 2) {
             if (strncmp(actual_filename, "cheats/", 7) != 0)
                 continue;
             actual_filename += 7;
-            if (strncmp(actual_filename, "json/", 5) != 0 &&
-                strncmp(actual_filename, "mc4/", 4) != 0 &&
-                strncmp(actual_filename, "shn/", 4) != 0)
-                continue;
+            source_suffix = "teekay";
         }
-        // Shambhala222 publishes ready-to-use MC4 files under mc4/.
-        else if (repo == 4) {
-            if (strncmp(actual_filename, "mc4/", 4) != 0 ||
-                strchr(actual_filename + 4, '/'))
+        else if (repo == 0) source_suffix = "etahen";
+        else if (repo == 1) source_suffix = "goldhen";
+        else if (repo == 4) source_suffix = "shambhala222";
+
+        if (source_suffix) {
+            const char *slash = strchr(actual_filename, '/');
+            if (!slash || strchr(slash + 1, '/') || !slash[1])
                 continue;
+            size_t folder_len = (size_t)(slash - actual_filename);
+            const char *extension = NULL;
+            if (folder_len == 4 && strncmp(actual_filename, "json", 4) == 0)
+                extension = ".json";
+            else if (folder_len == 3 && strncmp(actual_filename, "mc4", 3) == 0)
+                extension = ".mc4";
+            else if (folder_len == 3 && strncmp(actual_filename, "shn", 3) == 0)
+                extension = ".shn";
+            if (!extension || (repo == 4 && strcmp(extension, ".mc4") != 0))
+                continue;
+            const char *basename = slash + 1;
             char renamed[256];
-            if (!source_cheat_name(actual_filename + 4, ".mc4", "shambhala222",
-                                   renamed, sizeof(renamed)))
+            bool valid = source_cheat_name(basename, extension,
+                                           source_suffix, renamed,
+                                           sizeof(renamed));
+            if (!valid && strcmp(extension, ".mc4") == 0)
+                valid = source_cheat_name(basename, ".mc4.xml",
+                                           source_suffix, renamed,
+                                           sizeof(renamed));
+            if (!valid)
                 continue;
-            snprintf(mapped_filename, sizeof(mapped_filename), "mc4/%s", renamed);
+            snprintf(mapped_filename, sizeof(mapped_filename), "%.*s/%s",
+                     (int)folder_len, actual_filename, renamed);
             actual_filename = mapped_filename;
         }
         // Kylin's generated JSON lives in titles/TID/VERSION/TID_VERSION.json.
@@ -670,7 +703,7 @@ bool extract_spfi_zip(const char *zip_path, const char *extract_dir) {
         bool rar_ok = true;
         char source_name[32];
         snprintf(source_name, sizeof(source_name), "spfi%08x",
-                 (unsigned int)zip_info.crc);
+                 cheat_path_hash(relative));
         while ((entry_status = archive_read_next_header(rar, &entry)) == ARCHIVE_OK) {
             const char *entry_path = archive_entry_pathname(entry);
             if (!entry_path) { archive_read_data_skip(rar); continue; }

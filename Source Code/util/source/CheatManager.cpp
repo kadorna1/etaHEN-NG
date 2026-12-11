@@ -15,9 +15,65 @@ along with this program; see the file COPYING. If not, see
 <http://www.gnu.org/licenses/>.  */
 
 #include "../include/CheatManager.hpp"
+#include <cstdlib>
 
 CheatCache cache;
 static GameCheat *currentGameCheat = nullptr;
+struct CheatSubmission {
+  uint64_t commit_time;
+  int source;
+};
+static std::unordered_map<std::string, CheatSubmission> cheat_submissions;
+
+// kadorna1: each downloaded manifest records the upstream commit time of
+// individual files. ZIP entry times cannot establish which cheat is newer.
+static void load_cheat_submissions() {
+  cheat_submissions.clear();
+  for (int source = 0; source < 6; ++source) {
+    std::ifstream manifest("/data/etaHEN/cheat_manifest_" +
+                           std::to_string(source) + ".tsv");
+    std::string line;
+    if (!std::getline(manifest, line) ||
+        line != "# source=" + std::to_string(source))
+      continue;
+    while (std::getline(manifest, line)) {
+      if (line.empty() || line[0] == '#') continue;
+      size_t tab = line.find('\t');
+      if (tab == std::string::npos) continue;
+      std::string key = line.substr(0, tab);
+      char *end = nullptr;
+      uint64_t timestamp = strtoull(line.c_str() + tab + 1, &end, 10);
+      if (!timestamp || !end || *end != '\0') continue;
+      cheat_submissions[key] = {timestamp, source};
+    }
+  }
+}
+
+static CheatSubmission submission_for(const std::string &path) {
+  size_t folder = path.rfind("/cheats/");
+  if (folder == std::string::npos) return {0, 99};
+  std::string key = path.substr(folder + 8);
+  auto found = cheat_submissions.find(key);
+  if (found != cheat_submissions.end()) return found->second;
+  // spfi970's archive can contain several MC4 files; all share the RAR's
+  // upstream commit time and a stable suffix derived from its relative path.
+  size_t marker = key.rfind("_spfi");
+  if (marker != std::string::npos && key.size() >= marker + 17 &&
+      key.compare(key.size() - 4, 4, ".mc4") == 0) {
+    std::string hash = key.substr(marker + 1, 12);
+    found = cheat_submissions.find(hash);
+    if (found != cheat_submissions.end()) return found->second;
+  }
+  return {0, 99};
+}
+
+static bool newer_cheat(const std::string &candidate,
+                        const std::string &current) {
+  CheatSubmission a = submission_for(candidate), b = submission_for(current);
+  if (a.commit_time != b.commit_time) return a.commit_time > b.commit_time;
+  if (a.source != b.source) return a.source < b.source;
+  return candidate < current;
+}
 bool monitorGameRunning = false;
 pthread_t pthreadMonitor;
 extern "C" void notify(bool show_watermark, const char *text, ...);
@@ -143,49 +199,17 @@ bool ParseTXTEntry(char *line, char *title_id, char *version, char *game_name,
 
   version_start++; // Skip the separator
 
-  // Find the first period after the version start
-  char *version_end = strchr(version_start, '.');
-  if (version_end == NULL) {
-    etaHEN_log("TitleID %s: No version end found in '%s', skipping...",
+  // kadorna1: the source suffix begins at the first underscore after the
+  // version. Treating ".mc4" as a PS5 version segment broke PS4 MC4 imports.
+  char *underscore_start = strchr(version_start, '_');
+  char *extension_start = strrchr(version_start, '.');
+  char *version_end = underscore_start ? underscore_start : extension_start;
+  if (!version_end || !memchr(version_start, '.', version_end - version_start)) {
+    etaHEN_log("TitleID %s: Invalid version in '%s', skipping...",
                title_id, filename);
     return false;
   }
-
-  // Find the next period if it exists (for PS5 format)
-  char *ps5_version_fmt = strchr(version_end + 1, '.');
-
-  // Check if this is a PS5 format (has a digit 3 chars after second period)
-  bool is_ps5_format = false;
-  if (ps5_version_fmt != NULL &&
-      ps5_version_fmt + 3 < filename + strlen(filename) &&
-      (ps5_version_fmt[3] >= '0' && ps5_version_fmt[3] <= '9')) {
-    is_ps5_format = true;
-   // etaHEN_log("TitleID %s: Detected PS5 version format", title_id);
-  } else {
-    ps5_version_fmt = NULL;
-  }
-
-  // Find the next underscore after version
-  char *underscore_start = NULL;
-  if (is_ps5_format) {
-    underscore_start = strchr(ps5_version_fmt, '_');
-  } else {
-    underscore_start = strchr(version_end, '_');
-  }
-
-  // Calculate version length
-  size_t version_len;
-  if (underscore_start != NULL) {
-    version_len = underscore_start - version_start;
-  } else {
-    // Find the last period which should mark the start of any file extension
-    char *last_dot = strrchr(version_end, '.');
-    if (last_dot != NULL) {
-      version_len = last_dot - version_start;
-    } else {
-      version_len = strlen(version_start);
-    }
-  }
+  size_t version_len = version_end - version_start;
 
   // Copy the version string
   if (version_len < MAX_CHEAT_VERSION_LEN) {
@@ -268,6 +292,10 @@ void ParseFile(CheatExtType extensionType) {
       if (cheat_file_path_str.rfind(".mc4.xml") != std::string::npos) {
         cheat_file_path_str.resize(cheat_file_path_str.size() - 4);
       }
+      struct stat cheat_stat;
+      if (stat(cheat_file_path_str.c_str(), &cheat_stat) != 0 ||
+          !S_ISREG(cheat_stat.st_mode))
+        continue;
 
       auto it = cache.find(tid);
       CheatParsed parsedCheat;
@@ -308,7 +336,9 @@ void ParseFile(CheatExtType extensionType) {
         } else {
           // etaHEN_log("New etahen cheatfile for %s version %s\n",
           // cheat_file_path_str.c_str(), version);
-          version_it->second.filepaths.push_back(cheat_file_path_str);
+          std::string &selected = version_it->second.filepaths.front();
+          if (newer_cheat(cheat_file_path_str, selected))
+            selected = cheat_file_path_str;
         }
 
         continue;
@@ -347,6 +377,7 @@ void ParseFile(CheatExtType extensionType) {
 //
 void *MakeInitialCheatCache(void *) {
   cache.clear();
+  load_cheat_submissions();
   ParseFile(JSON_CHEAT);
   ParseFile(MC4_CHEAT);
   ParseFile(SHN_CHEAT);
