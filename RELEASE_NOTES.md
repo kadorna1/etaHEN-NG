@@ -1,6 +1,7 @@
 # Unreleased changes since 2.5D
 
 - kadorna1: Added [TeeKay87's HEN Cheats Collection](https://github.com/TeeKay87/HEN-Cheats-Collection) to the Toolbox cheats source selector. The downloader extracts its `cheats/{json,mc4,shn}` folders into etaHEN's existing layout, tracks revisions per source, and records a new revision only after a successful download and extraction.
+- kadorna1: Fixed large cheats cache updates by moving the JSON token pool from the utility thread stack to the heap, replacing repeated full-index scans with one in-memory filename lookup, refreshing indexes immediately after download, and preventing repeated fault logging. The Cheats menu now stops quickly if the utility is unresponsive, skips dependent requests after version lookup failure, and explains when no cheat matches the installed patch.
 - kadorna1: Added verified caches for portable host build tools, PS5 Payload SDK v0.43, and SQLite. Cache keys track the runner image, package candidates, and pinned source checksums. A cold and a cache-hit GitHub Actions build both passed.
 
 # etaHEN-NG 2.5D - Stable

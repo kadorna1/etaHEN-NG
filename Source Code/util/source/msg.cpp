@@ -232,7 +232,7 @@ std::string GetPS5Version(const std::string &jsonpath) {
     std::ifstream input_file(jsonpath);
     if (!input_file.is_open()) {
       etaHEN_log("Failed to open file for reading: %s", jsonpath.c_str());
-      return "Error Opening Json";
+      return {};
     }
 
     nlohmann::json j;
@@ -246,10 +246,10 @@ std::string GetPS5Version(const std::string &jsonpath) {
     // Handle exceptions here, you can log the error or perform other error
     // handling tasks
     etaHEN_log("An exception occurred: %s", e.what());
-    return "Error getting version";
+    return {};
   }
 
-  return "Error getting version";
+  return {};
 }
 
 // Callback function to write received data
@@ -590,7 +590,7 @@ void handleIPC(struct clientArgs *client, std::string &inputStr,
     }
 
     unlink("/data/etaHEN/cheats.zip");
-    MakeInitialCheatCache(NULL);
+    ReloadCheatsCache(NULL);
     if (!save_cheat_commit_hash(repo, latest_commit))
       etaHEN_log("Could not save %s cheat source revision", repo_name);
     notify(true, "Successfully updated & refreshed etaHEN Cheats from %s", repo_name);

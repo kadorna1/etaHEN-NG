@@ -91,7 +91,7 @@ bool ParseTXTEntry(char *line, char *title_id, char *version, char *game_name,
     return false;
   }
 
-  int n = sscanf(line, "%[^=]=%[^\n]", filename, game_name);
+  int n = sscanf(line, "%255[^=]=%511[^\n]", filename, game_name);
 
   if (n != 2) {
     //
@@ -132,7 +132,7 @@ bool ParseTXTEntry(char *line, char *title_id, char *version, char *game_name,
 
   // Copy the title ID
   size_t title_id_len = version_start - filename;
-  if (title_id_len > 0) {
+  if (title_id_len > 0 && title_id_len < MAX_CHEAT_TITLE_ID_LEN) {
     strncpy(title_id, filename, title_id_len);
     title_id[title_id_len] = '\0';
   } else {
@@ -1159,32 +1159,6 @@ ByteArray CheatManager::Converters::unhexlify(std::string &InBuffer) {
   return OutBuffer;
 }
 
-// Function to check if a file entry already exists in cache
-bool entry_exists_in_cache(const std::string &cache_path,
-                           const std::string &filename) {
-  std::ifstream cache_file(cache_path);
-  if (!cache_file.is_open()) {
-    return false;
-  }
-
-  std::string line;
-  while (std::getline(cache_file, line)) {
-    // Remove any carriage returns if present
-    if (!line.empty() && line.back() == '\r') {
-      line.pop_back();
-    }
-
-    size_t pos = line.find('=');
-    if (pos != std::string::npos) {
-      std::string cached_filename = line.substr(0, pos);
-      if (cached_filename == filename) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
 // Extract game name from JSON file using the C TinyJSON library
 std::string extract_game_name_from_json(const std::string &file_path) {
   std::string game_name = "Unknown Game";
@@ -1213,13 +1187,12 @@ std::string extract_game_name_from_json(const std::string &file_path) {
   buffer[bytes_read] = '\0';
   fclose(file);
 
-// Parse the JSON using TinyJSON API - allocate memory for parse tree
-// Adjust the size as needed based on your JSON complexity
+// kadorna1: keep TinyJSON's token pool off the small utility IPC thread stack.
 #define MAX_JSON_TOKENS 0x1000
-  json_t json_mem[MAX_JSON_TOKENS];
+  std::vector<json_t> json_mem(MAX_JSON_TOKENS);
 
   // Parse the JSON
-  const json_t *json = json_create(buffer, json_mem, MAX_JSON_TOKENS);
+  const json_t *json = json_create(buffer, json_mem.data(), MAX_JSON_TOKENS);
   if (!json) {
     etaHEN_log("JSON parse error for file: %s", file_path.c_str());
     free(buffer);
@@ -1230,16 +1203,9 @@ std::string extract_game_name_from_json(const std::string &file_path) {
   const json_t *name_field = json_getProperty(json, "name");
   if (name_field) {
     jsonType_t type = json_getType(name_field);
-    etaHEN_log("Type: %d", json_getType(name_field));
     if (type == JSON_TEXT) {
-      etaHEN_log("It is JSON_TEXT");
       game_name = json_getValue(name_field);
-      etaHEN_log("Name: %s\n", game_name.c_str());
-    } else {
-      etaHEN_log("It is not JSON_TEXT");
     }
-  } else {
-    etaHEN_log("Name field not found");
   }
 
   // Clean up
@@ -1272,12 +1238,34 @@ void update_cache_for_dir(
     const std::string &dir_path, const std::string &cache_path,
     const std::string &file_ext,
     std::function<std::string(const std::string &)> name_extractor) {
-  // First, check if the cache file exists and create it if it doesn't
-  bool file_exists = (access(cache_path.c_str(), F_OK) == 0);
-
   static std::string last_ext = "";
   static time_t last_notify_time = 0;
-  time_t current_time = time(NULL);
+
+  // kadorna1: read the index once; scanning it for every downloaded file was
+  // quadratic and left the utility daemon busy for a long time.
+  std::unordered_set<std::string> cached_filenames;
+  bool needs_newline = false;
+  {
+    std::ifstream existing(cache_path, std::ios::binary);
+    if (existing.is_open()) {
+      std::string line;
+      while (std::getline(existing, line)) {
+        if (!line.empty() && line.back() == '\r')
+          line.pop_back();
+        size_t separator = line.find('=');
+        if (separator != std::string::npos)
+          cached_filenames.insert(line.substr(0, separator));
+      }
+      existing.clear();
+      existing.seekg(0, std::ios::end);
+      if (existing.tellg() > 0) {
+        existing.seekg(-1, std::ios::end);
+        char last_char = '\n';
+        existing.get(last_char);
+        needs_newline = last_char != '\n';
+      }
+    }
+  }
 
   // Open cache file in append mode
   std::ofstream cache_file(cache_path, std::ios::app);
@@ -1286,22 +1274,8 @@ void update_cache_for_dir(
     return;
   }
 
-  // Make sure the file ends with a newline if it already exists
-  if (file_exists) {
-    // Check if the file ends with a newline
-    std::ifstream check_file(cache_path);
-    if (check_file.is_open()) {
-      check_file.seekg(-1, std::ios_base::end);
-      char last_char;
-      check_file.get(last_char);
-      check_file.close();
-
-      // If the last character isn't a newline, add one
-      if (last_char != '\n') {
-        cache_file << std::endl;
-      }
-    }
-  }
+  if (needs_newline)
+    cache_file << '\n';
 
   DIR *dir = opendir(dir_path.c_str());
   if (!dir) {
@@ -1343,15 +1317,15 @@ void update_cache_for_dir(
       notify(true, "Processing %s files: (%d total files)", file_ext.c_str(),
              total_files);
       last_ext = file_ext;
-    } else if (current_time - last_notify_time >= 6) {
+    } else if (time(NULL) - last_notify_time >= 6) {
       etaHEN_log("Processing %s files: (%d/%d)", file_ext.c_str(), processed,
                  total_files);
-      last_notify_time = current_time;
+      last_notify_time = time(NULL);
     }
     processed++;
 
     // Check if entry already exists
-    if (entry_exists_in_cache(cache_path, filename)) {
+    if (!cached_filenames.insert(filename).second) {
       continue; // Skip existing entries
     }
 
@@ -1360,7 +1334,7 @@ void update_cache_for_dir(
     std::string game_name = name_extractor(full_path);
 
     // Add to cache with proper line ending
-    cache_file << filename << "=" << game_name << std::endl;
+    cache_file << filename << "=" << game_name << '\n';
     new_entries++;
   }
 

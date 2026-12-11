@@ -11,6 +11,7 @@ etaHEN-NG is a community fork of the [etaHEN/etaHEN](https://github.com/etaHEN/e
 ## Development changes since 2.5D
 
 - Added [TeeKay87's HEN Cheats Collection](https://github.com/TeeKay87/HEN-Cheats-Collection) as a third Cheats Repo Source option. Its PS4 and PS5 JSON, MC4, and SHN files install into etaHEN's existing cheats folders. Each source has separate update tracking, and a failed download can be retried.
+- Fixed the cheats cache rebuild after downloading a large collection: cache lookup now reads each index once, JSON parsing keeps its token pool off the utility thread stack, and downloads refresh the index before reporting success. The Cheats menu bounds its wait if the utility stops responding and shows a clear status when no cheat matches the installed patch. Cheat files still require an exact title and patch version match.
 - GitHub Actions now verifies and reuses cached host tools, PS5 Payload SDK v0.43, and SQLite on subsequent builds. The published 2.5D artifact predates these development changes.
 
 ## 2.5D changes

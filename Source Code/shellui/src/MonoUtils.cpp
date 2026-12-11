@@ -1347,7 +1347,8 @@ void generate_cheats_xml(std::string &new_xml, std::string& not_open_tid, bool r
 
     running_tid = show_while_not_open ? not_open_tid : running_tid;
 
-    if (!client.GameVerFromTid(running_tid, game_ver))
+    bool has_game_ver = client.GameVerFromTid(running_tid, game_ver);
+    if (!has_game_ver)
     {
       game_ver = "Unable to detect patch version";
     } 
@@ -1358,7 +1359,7 @@ void generate_cheats_xml(std::string &new_xml, std::string& not_open_tid, bool r
     if(!is_game_open && show_while_not_open)
       new_xml += R"(<label id="id_cheat_disclaimer" title=")" + running_tid + R"( is not currently running you wont be able to activate any cheats unless its open")" + R"( style="center"/>)";
 
-    if (client.GetGameCheats(running_tid, game_ver, cheat_info_json))
+    if (has_game_ver && client.GetGameCheats(running_tid, game_ver, cheat_info_json))
     {
       struct stat st;
 
@@ -1466,6 +1467,10 @@ void generate_cheats_xml(std::string &new_xml, std::string& not_open_tid, bool r
       free(json_data);
     }
     else{
+      if (has_game_ver)
+        new_xml += R"(<label id="id_cheats_status" title="No cheats found for this title and patch version" style="center"/>)";
+      else
+        new_xml += R"(<label id="id_cheats_status" title="Unable to reach cheats service or detect game version" style="center"/>)";
       new_xml += dl_cheats;
       new_xml += reload_cheats;
     }

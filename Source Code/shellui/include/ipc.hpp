@@ -109,12 +109,12 @@ public:
     }
     return IPCOpenConnection();
   }
-  int IPCReceiveData(IPCMessage &msg, std::string &ipc_msg) {
+  int IPCReceiveData(IPCMessage &msg, std::string &ipc_msg,
+                     int timeout_ms = 25 * 1000) {
 
     // erase the old message
     bzero(msg.msg, sizeof(msg.msg));
 
-    int timeout_ms = 25 * 1000;
     // Set receive timeout
     struct timeval tv;
     tv.tv_sec = timeout_ms / 1000;
@@ -128,9 +128,10 @@ public:
 
     shellui_log("Waiting for daemon response...");
     int ret = recv(socket_fd, reinterpret_cast<void*>(&msg), sizeof(msg), MSG_NOSIGNAL);
-    if (ret < 0) {
-      shellui_log("recv failed with: 0X%X", ret);
-      return ret;
+    if (ret <= 0) {
+      shellui_log("recv failed with: %s", ret == 0 ? "connection closed" : strerror(errno));
+      IPCCloseConnection();
+      return -1;
     }
     shellui_log("Daemon returned: %i", msg.error);
 
@@ -187,7 +188,7 @@ public:
   }
 
   bool IPCSendCommand(DaemonCommands cmd, std::string &ipc_msg1,
-                      std::string ipc_msg2 = "") {
+                      std::string ipc_msg2 = "", int timeout_ms = 25 * 1000) {
 
     int ret = -1;
     std::string json;
@@ -237,7 +238,7 @@ public:
     }
 
     // Get message back from daemon
-    error = (IPC_Ret)IPCReceiveData(msg, ipc_msg1);
+    error = (IPC_Ret)IPCReceiveData(msg, ipc_msg1, timeout_ms);
     if (error == IPC_Ret::NO_ERROR) {
       shellui_log("[ItemzDaemon] Daemon returned NO ERROR");
       return true;
@@ -355,8 +356,8 @@ public:
     }
 
     std::string json = "{\"tid\": \"" + tid + "\"}";
-    if (!IPCSendCommand(BREW_UTIL_GET_GAME_VER, out_ver, json)) {
-      shellui_log("Failed to get game name from tid");
+    if (!IPCSendCommand(BREW_UTIL_GET_GAME_VER, out_ver, json, 3000)) {
+      shellui_log("Failed to get game version from tid");
       return false;
     }
     return true;
@@ -386,7 +387,7 @@ public:
 
     std::string json =
         R"({"tid": ")" + tid + R"(", "version": ")" + ver + R"("}")";
-    if (!IPCSendCommand(BREW_UTIL_GET_GAME_CHEAT, cheats, json)) {
+    if (!IPCSendCommand(BREW_UTIL_GET_GAME_CHEAT, cheats, json, 3000)) {
       shellui_log("Failed to get cheats for %s", tid.c_str());
       return false;
     }

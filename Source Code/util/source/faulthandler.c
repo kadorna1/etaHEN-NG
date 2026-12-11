@@ -132,14 +132,20 @@ static uintptr_t __attribute__((naked, noinline)) get_cleanup_function(void) {
 	);
 }
 bool is_handler_enabled = true;
+static volatile sig_atomic_t fault_handling = 0;
 static void fault_handler(int sig) {
+	// kadorna1: a second fault in this handler must not fill the disk forever.
+	if (fault_handling)
+		_exit(128 + sig);
+	fault_handling = 1;
 	if(!is_handler_enabled) {
-		crash_log("Signal handler is disabled, ignoring signal %d", sig);
-		return;
+		_exit(128 + sig);
 	}
 	crash_log("signal %d received\n", sig);
 	print_backtrace();
 	frame_t *frame = get_frame_pointer();
+	if (frame == NULL)
+		_exit(128 + sig);
 	frame->addr = get_cleanup_function();
 }
 
