@@ -266,7 +266,7 @@ jobs:
           Build target: PS5 13.60 SDK headers; runtime offsets are firmware-selected
           kstuff FPKG policy: standard upstream default, 14.x optional profiles disabled
           Build validation: GitHub Actions
-          Hardware validation: project owner confirmed features on PS5 13.60 before the 2.5D version bump; this tagged artifact was verified by GitHub Actions
+          Hardware validation: this build requires console testing; the project owner confirmed the earlier 2.5D feature set on PS5 13.60
           EOF
           (cd dist && sha256sum etaHEN-NG.elf etaHEN-NG-bootstrapper.elf.lzma README.md THIRD_PARTY_NOTICES.md RELEASE_NOTES.md BUILDING-NG.md BUILD-INFO.txt > SHA256SUMS)
 
