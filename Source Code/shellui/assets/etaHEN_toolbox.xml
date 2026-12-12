@@ -25,6 +25,9 @@
     </setting_list>
     <!-- Settings -->
         <setting_list id="id_utils" title="Settings" initial_focus_to="id_overlay_opts">
+          <button id="id_retail_debug_settings" title="Retail Debug Settings" second_title="Open Sony's native Debug Settings screen"/>
+          <!-- The og_debug.xml alias resolves to Sony's unmodified legacy Debug Settings resource. -->
+          <link id="id_original_debug_settings" title="Original Legacy Debug Settings" second_title="Open Sony's original legacy Debug Settings menu" file="og_debug.xml"/>
           <!-- Overlay menu -->
         <setting_list id="id_overlay_opts" title="Game Overlay Menu" initial_focus_to="id_overlay_change_pos">
            <list id="id_overlay_change_pos" title="Overlay Position" second_title="Change the position of the overlay on screen" >

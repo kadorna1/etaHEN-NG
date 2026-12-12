@@ -6,6 +6,8 @@
 
     <link id="id_game_package_installer" title="Package Installer" file="PkgInstaller/data/pkginstaller.xml"/>
     <link id="id_external_hdd" title="External HDD" file="DebugSettings/data/debug_settings_external_hdd.xml" />
+    <button id="id_retail_debug_settings" title="Retail Debug Settings" second_title="Open Sony's native Debug Settings screen"/>
+    <link id="id_original_debug_settings" title="Original Legacy Debug Settings" second_title="Open Sony's original legacy Debug Settings menu" file="og_debug.xml"/>
 
     <toggle_switch id="id_lite_mode" title="Lite Mode" second_title="Disabling Lite Mode relaunches etaHEN services and any auto load plugins" confirm="Do you want to disable lite mode?" value="0"/>
 

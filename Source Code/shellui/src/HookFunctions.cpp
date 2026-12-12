@@ -43,6 +43,10 @@ extern bool is_6xx, is_3xx;
 
 namespace {
 
+// kadorna1: a Toolbox request can intentionally open Sony's native retail
+// Debug Settings; 0 = Toolbox route, 1 = native navigation pending, 2 = open.
+std::atomic<int> native_retail_debug_route{0};
+
 using ReactIconSetter = void (*)(MonoObject *, MonoObject *);
 ReactIconSetter original_set_icon_source = nullptr;
 ReactIconSetter set_inverted_icon_source = nullptr;
@@ -1511,6 +1515,7 @@ int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
 
     // Define the array of IDs to exclude (you can put this at the top of your function or as a static/global)
     const std::vector<std::string> excludedIds = {
+        "id_retail_debug_settings",
         "id_download_store",
         "id_dl_cheats",
         "id_dl_patches",
@@ -1555,6 +1560,11 @@ int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
 
     bool reload_main_settings = false;
     bool reload_util_settings = false;
+
+    if (id == "id_retail_debug_settings") {
+        GoToURI("etaHEN?RetailDebugSettings");
+        return oOnPress(Instance, element, e);
+    }
 
 #if SHELL_DEBUG==1
     shellui_log("[LM HOOK] OnPress_Hook: Id: %s, Value: %s", id.c_str(), value.c_str());
@@ -2487,7 +2497,8 @@ uint64_t GetManifestResourceStream_Hook(uint64_t inst, MonoString* FileName) {
         is_hb_loader = true;
     }
 
-    // TEstKIt OG Debug Settings
+    // kadorna1: both retail and TestKit Toolbox menus can open Sony's
+    // unmodified legacy Debug Settings resource through og_debug.xml.
     if((resourceName == "Sce.Vsh.ShellUI.Legacy.src.Sce.Vsh.ShellUI.Settings.Plugins.og_debug.xml")){
        // shellui_log("Sce.Vsh.ShellUI.Legacy.src.Sce.Vsh.ShellUI.Settings.Plugins.og_debug.xml 111111111");
         return GetManifestResourceStream_Original(inst, mono_string_new(Root_Domain, debug_settings_xml.c_str()));
@@ -2954,6 +2965,15 @@ bool handle_uri_boot_common(MonoString* uri, int opt, MonoString* titleIdForBoot
   }
 
   bool uri_boot_hook(MonoString* uri, int opt, MonoString* titleIdForBootAction) {
+    if (Mono_to_String(uri) == "etaHEN?RetailDebugSettings") {
+      native_retail_debug_route.store(1);
+      const bool opened = boot_orig(mono_string_new(
+          Root_Domain, "pssettings:play?mode=settings&function=debug_settings"),
+          opt, titleIdForBootAction);
+      if (!opened) native_retail_debug_route.store(0);
+      shellui_log("[Retail-Debug] native route requested: %d", opened ? 1 : 0);
+      return opened;
+    }
     if(handle_uri_boot_common(uri, opt, titleIdForBootAction)) {
         if(global_conf.lite_mode) {
             // In lite mode, we don't want to handle any shortcuts
@@ -2974,6 +2994,7 @@ bool handle_uri_boot_common(MonoString* uri, int opt, MonoString* titleIdForBoot
     
     const std::string original_uri = Mono_to_String(uri);
     const std::string rewritten_uri = rewrite_debug_settings_route(original_uri);
+    if (rewritten_uri != original_uri) native_retail_debug_route.store(0);
     return boot_orig(rewritten_uri == original_uri
         ? uri
         : mono_string_new(Root_Domain, rewritten_uri.c_str()),
@@ -2981,6 +3002,14 @@ bool handle_uri_boot_common(MonoString* uri, int opt, MonoString* titleIdForBoot
   }
   
   bool uri_boot_hook_2(MonoString* uri, int opt) {
+    if (Mono_to_String(uri) == "etaHEN?RetailDebugSettings") {
+      native_retail_debug_route.store(1);
+      const bool opened = boot_orig_2(mono_string_new(
+          Root_Domain, "pssettings:play?function=debug_settings"), opt);
+      if (!opened) native_retail_debug_route.store(0);
+      shellui_log("[Retail-Debug] native route requested: %d", opened ? 1 : 0);
+      return opened;
+    }
   #if SHELL_DEBUG==1
     shellui_log("uri_boot_hook_2: %s, opt: %i", Mono_to_String(uri).c_str(), opt);
   #endif
@@ -3005,6 +3034,7 @@ bool handle_uri_boot_common(MonoString* uri, int opt, MonoString* titleIdForBoot
     
     const std::string original_uri = Mono_to_String(uri);
     const std::string rewritten_uri = rewrite_debug_settings_route(original_uri);
+    if (rewritten_uri != original_uri) native_retail_debug_route.store(0);
     return boot_orig_2(rewritten_uri == original_uri
         ? uri
         : mono_string_new(Root_Domain, rewritten_uri.c_str()),
@@ -3103,6 +3133,11 @@ bool handle_uri_boot_common(MonoString* uri, int opt, MonoString* titleIdForBoot
 
   void DebugSettings_GetModel_Hook(MonoObject* instance, MonoObject* param,
                                    MonoObject* promise) {
+    if (native_retail_debug_route.load() != 0) {
+      native_retail_debug_route.store(2);
+      if (DebugSettings_GetModel_orig) DebugSettings_GetModel_orig(instance, param, promise);
+      return;
+    }
     if (!uses_old_debug_settings_route) {
       if (DebugSettings_GetModel_orig) {
         DebugSettings_GetModel_orig(instance, param, promise);
@@ -3142,6 +3177,19 @@ bool handle_uri_boot_common(MonoString* uri, int opt, MonoString* titleIdForBoot
     const bool native_debug_settings_state =
         state_text.find("DebugSettingsScreen") != std::string::npos ||
         state_text.find("ps5:settings:debug settings") != std::string::npos;
+    if (state_text.find("Console") != std::string::npos ||
+        state_text.find("console") != std::string::npos ||
+        state_text.find("SystemSoftware") != std::string::npos) {
+      shellui_log("[SYSINFO-NAV] %s", state_text.c_str());
+    }
+    if (native_retail_debug_route.load() != 0) {
+      if (native_debug_settings_state) {
+        native_retail_debug_route.store(2);
+      }
+      if (ReactNavigatorManager_UpdateNavigationState_orig)
+        ReactNavigatorManager_UpdateNavigationState_orig(instance, state);
+      return;
+    }
     if (uses_old_debug_settings_route && native_debug_settings_state &&
         state_text.find("DebugSettingsOldScreen") == std::string::npos &&
         state_text.find("ps5:settings:debug settings old") == std::string::npos) {
