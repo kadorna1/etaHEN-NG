@@ -25,7 +25,13 @@ along with this program; see the file COPYING. If not, see
 CheatCache cache;
 static GameCheat *currentGameCheat = nullptr;
 static uint64_t xml_generation = 0;
-void CheatManager::InvalidateExternalXmlCache() { ++xml_generation; }
+static std::unordered_map<std::string, std::vector<std::string>> xml_index;
+static bool xml_index_ready = false;
+static void rebuild_xml_index();
+void CheatManager::InvalidateExternalXmlCache() {
+  rebuild_xml_index();
+  ++xml_generation;
+}
 struct CheatSubmission {
   uint64_t commit_time;
   int source;
@@ -298,6 +304,57 @@ static GameCheat *load_patch_xml(const std::string &path,
   return game;
 }
 
+static void rebuild_xml_index() {
+  std::unordered_map<std::string, std::vector<std::string>> fresh;
+  size_t files = 0;
+  const char *paths[] = {
+    "/data/etaHEN/patches/sources",
+    "/data/etaHEN/patches/xml_prospero", "/data/etaHEN/patches/xml",
+    "/data/user/patches/xml_prospero", "/data/user/patches/xml_orbis",
+    "/data/cheatrunner/patches/xml_prospero", "/data/cheatrunner/patches/xml",
+    "/user/data/GoldHEN/patches/xml", "/data/etaHEN/cheats/xml"
+  };
+  for (const char *base : paths) {
+    std::error_code ec;
+    if (!std::filesystem::is_directory(base, ec)) continue;
+    std::filesystem::recursive_directory_iterator it(base,
+        std::filesystem::directory_options::skip_permission_denied, ec), end;
+    for (; it != end && !ec; it.increment(ec)) {
+      if (it.depth() > 4) { it.disable_recursion_pending(); continue; }
+      std::string filename = it->path().filename().string();
+      if (it->is_directory(ec) && filename.rfind('.', 0) == 0) {
+        it.disable_recursion_pending(); continue;
+      }
+      if (!it->is_regular_file(ec)) continue;
+      std::string ext = it->path().extension().string();
+      std::transform(ext.begin(), ext.end(), ext.begin(),
+                     [](unsigned char c){return std::tolower(c);});
+      if (ext != ".xml") continue;
+      struct stat st{};
+      std::string path = it->path().string();
+      if (stat(path.c_str(), &st) || st.st_size <= 0 ||
+          st.st_size > 2*1024*1024 || ++files > 12000) continue;
+      pugi::xml_document doc;
+      if (!doc.load_file(path.c_str())) continue;
+      if (pugi::xml_node root = doc.child("Patch")) {
+        for (pugi::xml_node id = root.child("TitleID").child("ID"); id;
+             id = id.next_sibling("ID")) {
+          std::string tid = id.text().as_string();
+          if (tid.size() == 9) fresh[tid].push_back(path);
+        }
+      } else if (doc.child("Trainer") && filename.size() >= 9) {
+        std::string tid = filename.substr(0, 9);
+        if (tid.rfind("PPSA", 0) == 0 || tid.rfind("CUSA", 0) == 0)
+          fresh[tid].push_back(path);
+      }
+    }
+  }
+  xml_index.swap(fresh);
+  xml_index_ready = true;
+  etaHEN_log("Indexed %zu XML patch files for %zu titles", files,
+             xml_index.size());
+}
+
 static GameCheat *load_external_xml(const std::string &title,
                                     const std::string &version, GameCheat *game) {
   if (game && game->externalXmlLoaded) {
@@ -312,34 +369,11 @@ static GameCheat *load_external_xml(const std::string &title,
         }), game->cheats.end());
     game->externalXmlLoaded = false;
   }
-  const char *paths[] = {
-    "/data/etaHEN/patches/sources",
-    "/data/etaHEN/patches/xml_prospero", "/data/etaHEN/patches/xml",
-    "/data/user/patches/xml_prospero", "/data/user/patches/xml_orbis",
-    "/data/cheatrunner/patches/xml_prospero", "/data/cheatrunner/patches/xml",
-    "/user/data/GoldHEN/patches/xml", "/data/etaHEN/cheats/xml"
-  };
+  if (!xml_index_ready) rebuild_xml_index();
   std::unordered_set<std::string> visited;
-  for (const char *base : paths) {
-    std::error_code ec;
-    if (!std::filesystem::is_directory(base, ec)) continue;
-    std::filesystem::recursive_directory_iterator it(base,
-        std::filesystem::directory_options::skip_permission_denied, ec), end;
-    for (; it != end && !ec; it.increment(ec)) {
-      if (it.depth() > 4) { it.disable_recursion_pending(); continue; }
-      if (!it->is_regular_file(ec)) continue;
-      std::string filename = it->path().filename().string();
-      const bool sharpemu = std::string(base) ==
-          "/data/etaHEN/patches/sources" &&
-          (it->path().string().find("/sources/3/") != std::string::npos ||
-           it->path().string().find("/sources/4/") != std::string::npos);
-      if (!sharpemu && (filename.size() < title.size() + 4 ||
-          filename.compare(0, title.size(), title) != 0)) continue;
-      std::string ext = it->path().extension().string();
-      std::transform(ext.begin(), ext.end(), ext.begin(),
-                     [](unsigned char c){return std::tolower(c);});
-      if (ext != ".xml") continue;
-      std::string path = it->path().string();
+  auto found = xml_index.find(title);
+  if (found != xml_index.end()) {
+    for (const std::string &path : found->second) {
       if (visited.insert(path).second)
         game = load_patch_xml(path, title, version, game);
     }
@@ -655,6 +689,7 @@ void *MakeInitialCheatCache(void *) {
   ParseFile(JSON_CHEAT);
   ParseFile(MC4_CHEAT);
   ParseFile(SHN_CHEAT);
+  if (!xml_index_ready) rebuild_xml_index();
 
   return NULL;
 }
