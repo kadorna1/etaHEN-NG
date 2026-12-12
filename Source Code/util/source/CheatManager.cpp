@@ -1189,14 +1189,10 @@ bool CheatManager::ToggleCheat(int pid, const std::string &title_id,
     if (section_prot < 0 && !mod.absolute) {
       const bool cave = item.needs_cave || mod.codeCaveReloc ||
                         (enabling && zero_bytes(mod.Off));
-      if (!cave) {
-        etaHEN_log("Cheat %s addr=0x%llx is outside %s module sections",
-                   cheat.name.c_str(), (unsigned long long)addr,
-                   cheat.module_name.c_str());
-        ok = false;
-        break;
-      }
-      item.section_prot = PROT_READ | PROT_WRITE | PROT_EXEC;
+      // Some PS5 titles map executable code beyond the four sections
+      // exposed by dl_get_info_2. A matching OFF sequence is still required;
+      // use ptrace's virtual write path rather than touching backing pages.
+      if (cave) item.section_prot = PROT_READ | PROT_WRITE | PROT_EXEC;
     }
     etaHEN_log("Cheat %s addr=0x%llx prot=0x%x backend=%s",
                cheat.name.c_str(), (unsigned long long)addr,
