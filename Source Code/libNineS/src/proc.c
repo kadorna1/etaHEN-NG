@@ -104,21 +104,31 @@ void list_proc_modules(struct proc* proc)
 module_info_t* get_module_handle(pid_t pid, const char* module_name)
 {
     size_t num_handles = 0;
-    syscall(SYS_dl_get_list, pid, NULL, 0, &num_handles);
+    if (syscall(SYS_dl_get_list, pid, NULL, 0, &num_handles) < 0 ||
+        num_handles == 0 || num_handles > 512)
+        return NULL;
     
     if (num_handles)
     {
         uintptr_t* handles = (uintptr_t*) calloc(num_handles, sizeof(uintptr_t));
-        syscall(SYS_dl_get_list, pid, handles, num_handles, &num_handles);
+        if (!handles) return NULL;
+        if (syscall(SYS_dl_get_list, pid, handles, num_handles,
+                    &num_handles) < 0) {
+            free(handles);
+            return NULL;
+        }
 
         module_info_t* mod_info = (module_info_t*) malloc(sizeof(module_info_t));
+        if (!mod_info) { free(handles); return NULL; }
         
         for (int i = 0; i < num_handles; ++i)
         {
             bzero(mod_info, sizeof(module_info_t));
-            syscall(SYS_dl_get_info_2, pid, 1, handles[i], mod_info);
+            if (syscall(SYS_dl_get_info_2, pid, 1, handles[i], mod_info) < 0)
+                continue;
             if (!strcmp(mod_info->filename, module_name))
             {
+                free(handles);
                 return mod_info;
             }
         }

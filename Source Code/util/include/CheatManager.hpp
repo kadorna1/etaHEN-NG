@@ -93,12 +93,17 @@ struct CheatMetadata
 
 struct CheatMemory
 {
-    bool codeCaveReloc;
-    int section; // section where the offset should be added: Default 0
-    uint64_t Offset; // offset of the patch
+    bool codeCaveReloc = false;
+    int section = 0; // module section used as the relative base
+    uint64_t Offset = 0; // offset of the patch
     ByteArray On; // Data that should be inserted when the cheat is enabled
     ByteArray Off; // Data that should be inserted when the cheat is disabled
-    bool absolute; // New To support section bigger than 0 when ASLR is off       // 09/10/2025 xZenithy
+    bool absolute = false;
+    bool restoreOriginal = false; // PS-Game-Patch XML has no ValueOff
+    ByteArray pattern, wildcard, targetPattern, targetWildcard;
+    int patternOffset = 0;
+    int jumpSize = 5;
+    enum { DIRECT, MASK, MASK_JUMP32 } addressKind = DIRECT;
 };
 
 struct CheatInfo
@@ -108,6 +113,7 @@ struct CheatInfo
     std::string description;
     bool enabled;
     Mods mods;
+    Mods appliedMods; // resolved pattern addresses and original bytes
 };
 
 struct GameCheat
@@ -120,6 +126,7 @@ struct GameCheat
     Cheats cheats;
     int masterCodeId;
     int cheatType;
+    bool externalXmlLoaded = false;
 };
 
 #define MODULE_INFO_NAME_LENGTH 128
@@ -129,7 +136,7 @@ struct GameCheat
 
 typedef struct {
 	uint64_t vaddr;
-	uint64_t size;
+	uint32_t size;
     uint32_t prot;
 } module_section_t;
 

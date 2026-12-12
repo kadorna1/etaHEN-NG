@@ -281,6 +281,7 @@ typedef struct etaHENSettings_t
 
     overlay_positions overlay_pos = OVERLAY_POS_TOP_LEFT; //0=top left, 1=top right, 2=bottom left, 3=bottom right, 4=top center
     cheats_repo_source selected_cheats_repo = CHEATS_REPO_ETAHEN;
+    int selected_patch_repo = 0;
 
 } etaHENSettings;
 

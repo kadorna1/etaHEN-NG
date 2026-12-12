@@ -1326,6 +1326,14 @@ void generate_cheats_xml(std::string &new_xml, std::string& not_open_tid, bool r
                 <button id="id_dl_cheats" title="Download/Update Cheats" second_title="Downloads the latest cheats from the selected GitHub repo"/>)";
 
   std::string reload_cheats = R"(<button id="id_reload_cheats" title="Cache and reload Cheats list" second_title="New cheats added to /data/etaHEN/cheats/EXT_HERE will be cached and the cheats list will be reloaded"/>)";
+  std::string dl_patches = R"(<list id="id_selected_patch_repo" title="XML Patch Source" >
+                   <list_item id="id_selected_patch_repo_1" title="Itemzflow / PS-Game-Patch by illusionyy" value="0"/>
+                   <list_item id="id_selected_patch_repo_2" title="CheatRunner Patches by Vivian1987" value="1"/>
+                   <list_item id="id_selected_patch_repo_3" title="GoldHEN Patch Repository by Encapsulate" value="2"/>
+                   <list_item id="id_selected_patch_repo_4" title="SharpEmu PS5 patches" value="3"/>
+                   <list_item id="id_selected_patch_repo_5" title="SharpEmu PS4 patches" value="4"/>
+                 </list>
+                 <button id="id_dl_patches" title="Download/Update XML Patches" second_title="Downloads the selected patch source; patches appear in this game menu"/>)";
   //
 
   new_xml =
@@ -1342,6 +1350,7 @@ void generate_cheats_xml(std::string &new_xml, std::string& not_open_tid, bool r
                "Game is open\">\n";
     new_xml += dl_cheats;
     new_xml += reload_cheats;
+    new_xml += dl_patches;
     
   }
   else
@@ -1367,6 +1376,7 @@ void generate_cheats_xml(std::string &new_xml, std::string& not_open_tid, bool r
 
     new_xml += dl_cheats;
     new_xml += reload_cheats;
+    new_xml += dl_patches;
 
     if (has_game_ver && client.GetGameCheats(running_tid, game_ver, cheat_info_json))
     {

@@ -15,7 +15,12 @@ along with this program; see the file COPYING. If not, see
 <http://www.gnu.org/licenses/>.  */
 
 #include "../include/CheatManager.hpp"
+#include "../include/onion_proc_dmap.h"
+#include <cerrno>
+#include <cctype>
+#include <cmath>
 #include <cstdlib>
+#include <limits>
 
 CheatCache cache;
 static GameCheat *currentGameCheat = nullptr;
@@ -73,6 +78,261 @@ static bool newer_cheat(const std::string &candidate,
   if (a.commit_time != b.commit_time) return a.commit_time > b.commit_time;
   if (a.source != b.source) return a.source < b.source;
   return candidate < current;
+}
+
+static bool parse_hex_address(const std::string &text, uint64_t &out) {
+  if (text.empty() || text[0] == '-') return false;
+  errno = 0;
+  char *end = nullptr;
+  unsigned long long value = strtoull(text.c_str(), &end, 16);
+  if (errno != 0 || end == text.c_str() || *end != '\0') return false;
+  out = value;
+  return true;
+}
+
+static bool parse_hex_bytes(const std::string &text, ByteArray &out,
+                            size_t max_bytes = 0x10000) {
+  std::string hex;
+  hex.reserve(text.size());
+  for (char c : text) {
+    if (std::isspace(static_cast<unsigned char>(c)) || c == '-' || c == ':')
+      continue;
+    hex.push_back(c);
+  }
+  if (hex.rfind("0x", 0) == 0 || hex.rfind("0X", 0) == 0)
+    hex.erase(0, 2);
+  if (hex.empty() || (hex.size() + 1) / 2 > max_bytes) return false;
+  if (hex.size() & 1) hex.insert(hex.begin(), '0');
+  out.clear();
+  out.reserve(hex.size() / 2);
+  for (size_t i = 0; i < hex.size(); i += 2) {
+    int hi = std::isxdigit(static_cast<unsigned char>(hex[i]))
+                 ? CheatManager::Converters::ascii2val(hex[i]) : -1;
+    int lo = std::isxdigit(static_cast<unsigned char>(hex[i + 1]))
+                 ? CheatManager::Converters::ascii2val(hex[i + 1]) : -1;
+    if (hi < 0 || lo < 0) { out.clear(); return false; }
+    out.push_back(static_cast<uint8_t>((hi << 4) | lo));
+  }
+  return true;
+}
+
+// PS-Game-Patch/Itemzflow and CheatRunner share the Patch/Metadata/Line XML
+// envelope. Keep each source in its own directory; never overwrite a local
+// patch or silently apply a line type that was not parsed.
+static bool parse_patch_value(std::string type, const std::string &value,
+                              ByteArray &out) {
+  std::transform(type.begin(), type.end(), type.begin(),
+                 [](unsigned char c) { return std::tolower(c); });
+  if (type == "byte" || type == "bytes" || type == "bytes8")
+    return parse_hex_bytes(value, out, 4096);
+  if (type == "bytes16" || type == "bytes32" || type == "bytes64") {
+    const size_t width = type == "bytes16" ? 2 : type == "bytes32" ? 4 : 8;
+    errno = 0;
+    char *end = nullptr;
+    unsigned long long n = strtoull(value.c_str(), &end, 0);
+    if (errno || end == value.c_str() || *end ||
+        (width < 8 && n >= (1ULL << (width * 8)))) return false;
+    out.resize(width);
+    for (size_t i = 0; i < width; ++i) out[i] = n >> (i * 8);
+    return true;
+  }
+  if (type == "float32" || type == "float64") {
+    errno = 0;
+    char *end = nullptr;
+    double n = strtod(value.c_str(), &end);
+    if (errno || end == value.c_str() || *end || !std::isfinite(n)) return false;
+    if (type == "float32") {
+      float f = static_cast<float>(n);
+      if (!std::isfinite(f)) return false;
+      out.resize(sizeof(f)); memcpy(out.data(), &f, sizeof(f));
+    } else {
+      out.resize(sizeof(n)); memcpy(out.data(), &n, sizeof(n));
+    }
+    return true;
+  }
+  if (type == "utf8" || type == "utf16") {
+    if (value.size() > 2048) return false;
+    out.clear();
+    if (type == "utf8") {
+      out.assign(value.begin(), value.end()); out.push_back(0);
+    } else {
+      // XML is UTF-8. Convert code points into UTF-16LE, including surrogate
+      // pairs, rather than inserting zero bytes between UTF-8 code units.
+      for (size_t i = 0; i < value.size();) {
+        uint32_t cp = static_cast<uint8_t>(value[i++]);
+        int extra = cp < 0x80 ? 0 : (cp & 0xe0) == 0xc0 ? 1 :
+                    (cp & 0xf0) == 0xe0 ? 2 : (cp & 0xf8) == 0xf0 ? 3 : -1;
+        if (extra < 0 || i + extra > value.size()) return false;
+        cp &= extra == 0 ? 0x7f : extra == 1 ? 0x1f :
+              extra == 2 ? 0x0f : 0x07;
+        while (extra--) {
+          uint8_t next = static_cast<uint8_t>(value[i++]);
+          if ((next & 0xc0) != 0x80) return false;
+          cp = (cp << 6) | (next & 0x3f);
+        }
+        if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return false;
+        auto word = [&](uint16_t w) {
+          out.push_back(static_cast<uint8_t>(w)); out.push_back(w >> 8);
+        };
+        if (cp < 0x10000) word(cp);
+        else { cp -= 0x10000; word(0xd800 | (cp >> 10));
+               word(0xdc00 | (cp & 0x3ff)); }
+      }
+      out.push_back(0); out.push_back(0);
+    }
+    return true;
+  }
+  return false;
+}
+
+static bool parse_mask_pattern(const std::string &src, ByteArray &pattern,
+                               ByteArray &wildcard) {
+  pattern.clear(); wildcard.clear();
+  for (size_t i = 0; i < src.size();) {
+    if (std::isspace(static_cast<unsigned char>(src[i]))) { ++i; continue; }
+    if (i + 1 >= src.size() || pattern.size() >= 4096) return false;
+    if (src[i] == '?' && src[i+1] == '?') {
+      pattern.push_back(0); wildcard.push_back(1); i += 2; continue;
+    }
+    if (!std::isxdigit(static_cast<unsigned char>(src[i])) ||
+        !std::isxdigit(static_cast<unsigned char>(src[i+1]))) return false;
+    pattern.push_back((CheatManager::Converters::ascii2val(src[i]) << 4) |
+                      CheatManager::Converters::ascii2val(src[i+1]));
+    wildcard.push_back(0); i += 2;
+  }
+  return !pattern.empty() &&
+         std::any_of(wildcard.begin(), wildcard.end(), [](uint8_t b){return !b;});
+}
+
+static GameCheat *load_patch_xml(const std::string &path,
+                                 const std::string &title,
+                                 const std::string &version, GameCheat *game) {
+  struct stat st{};
+  if (stat(path.c_str(), &st) || st.st_size <= 0 || st.st_size > 2*1024*1024)
+    return game;
+  pugi::xml_document doc;
+  if (!doc.load_file(path.c_str())) return game;
+  pugi::xml_node root = doc.child("Patch");
+  if (!root) {
+    if (doc.child("Trainer") &&
+        (std::filesystem::path(path).filename().string().find(version) !=
+             std::string::npos ||
+         std::filesystem::path(path).stem().string() == title)) {
+      std::ifstream input(path, std::ios::binary);
+      std::string xml((std::istreambuf_iterator<char>(input)),
+                      std::istreambuf_iterator<char>());
+      return CheatManager::CheatManagerFormats::ParseXMLCheat(xml, game);
+    }
+    return game;
+  }
+  bool matches = false;
+  for (pugi::xml_node id = root.child("TitleID").child("ID"); id;
+       id = id.next_sibling("ID"))
+    matches |= title == id.text().as_string();
+  if (!matches) return game;
+  for (pugi::xml_node meta = root.child("Metadata"); meta;
+       meta = meta.next_sibling("Metadata")) {
+    const std::string app_ver = meta.attribute("AppVer").as_string();
+    if (app_ver != version && app_ver != "mask") continue;
+    CheatInfo info{};
+    info.name = meta.attribute("Name").as_string();
+    info.description = meta.attribute("Note").as_string();
+    info.module_name = meta.attribute("AppElf").as_string("eboot.bin");
+    if (info.name.empty() || info.module_name.empty()) continue;
+    uint64_t image_base = 0;
+    std::string base_text = meta.attribute("ImageBase").as_string();
+    if (!base_text.empty() && !parse_hex_address(base_text, image_base)) continue;
+    bool valid = true;
+    for (pugi::xml_node line = meta.child("PatchList").child("Line"); line;
+         line = line.next_sibling("Line")) {
+      CheatMemory mem{};
+      std::string type = line.attribute("Type").as_string();
+      std::string addr = line.attribute("Address").as_string();
+      std::string value = line.attribute("Value").as_string();
+      if (type == "mask" || type == "mask_jump32") {
+        mem.addressKind = type == "mask" ? CheatMemory::MASK
+                                          : CheatMemory::MASK_JUMP32;
+        if (!parse_mask_pattern(addr, mem.pattern, mem.wildcard) ||
+            !parse_hex_bytes(value, mem.On, 4096)) { valid = false; break; }
+        std::string offset = line.attribute("Offset").as_string("0");
+        char *end = nullptr; errno = 0;
+        long parsed = strtol(offset.c_str(), &end, 0);
+        if (errno || *end || parsed < -0x100000 || parsed > 0x100000) {
+          valid = false; break;
+        }
+        mem.patternOffset = static_cast<int>(parsed);
+        if (type == "mask_jump32") {
+          std::string target = line.attribute("Target").as_string();
+          if (!parse_mask_pattern(target, mem.targetPattern,
+                                  mem.targetWildcard)) { valid = false; break; }
+          mem.jumpSize = line.attribute("Size").as_int(5);
+          if (mem.jumpSize < 5 || mem.jumpSize > 64) { valid = false; break; }
+        }
+      } else {
+        uint64_t address = 0;
+        if (!parse_hex_address(addr, address) || address < image_base ||
+            !parse_patch_value(type, value, mem.On)) { valid = false; break; }
+        mem.Offset = image_base ? address - image_base : address;
+        mem.absolute = image_base == 0;
+      }
+      mem.restoreOriginal = true;
+      info.mods.push_back(std::move(mem));
+    }
+    if (!valid || info.mods.empty()) {
+      etaHEN_log("Skipping unsupported/invalid XML patch %s in %s",
+                 info.name.c_str(), path.c_str());
+      continue;
+    }
+    if (!game) {
+      game = new GameCheat{};
+      game->name = meta.attribute("Title").as_string(title.c_str());
+      game->masterCodeId = -1;
+    }
+    std::string author = meta.attribute("Author").as_string();
+    if (!author.empty()) game->authors.push_back(author);
+    info.name = "[XML] " + info.name;
+    game->cheats.push_back(std::move(info));
+  }
+  return game;
+}
+
+static GameCheat *load_external_xml(const std::string &title,
+                                    const std::string &version, GameCheat *game) {
+  if (game && game->externalXmlLoaded) return game;
+  const char *paths[] = {
+    "/data/etaHEN/patches/sources",
+    "/data/etaHEN/patches/xml_prospero", "/data/etaHEN/patches/xml",
+    "/data/user/patches/xml_prospero", "/data/user/patches/xml_orbis",
+    "/data/cheatrunner/patches/xml_prospero", "/data/cheatrunner/patches/xml",
+    "/user/data/GoldHEN/patches/xml", "/data/etaHEN/cheats/xml"
+  };
+  std::unordered_set<std::string> visited;
+  for (const char *base : paths) {
+    std::error_code ec;
+    if (!std::filesystem::is_directory(base, ec)) continue;
+    std::filesystem::recursive_directory_iterator it(base,
+        std::filesystem::directory_options::skip_permission_denied, ec), end;
+    for (; it != end && !ec; it.increment(ec)) {
+      if (it.depth() > 4) { it.disable_recursion_pending(); continue; }
+      if (!it->is_regular_file(ec)) continue;
+      std::string filename = it->path().filename().string();
+      const bool sharpemu = std::string(base) ==
+          "/data/etaHEN/patches/sources" &&
+          (it->path().string().find("/sources/3/") != std::string::npos ||
+           it->path().string().find("/sources/4/") != std::string::npos);
+      if (!sharpemu && (filename.size() < title.size() + 4 ||
+          filename.compare(0, title.size(), title) != 0)) continue;
+      std::string ext = it->path().extension().string();
+      std::transform(ext.begin(), ext.end(), ext.begin(),
+                     [](unsigned char c){return std::tolower(c);});
+      if (ext != ".xml") continue;
+      std::string path = it->path().string();
+      if (visited.insert(path).second)
+        game = load_patch_xml(path, title, version, game);
+    }
+  }
+  if (game) game->externalXmlLoaded = true;
+  return game;
 }
 bool monitorGameRunning = false;
 pthread_t pthreadMonitor;
@@ -396,8 +656,9 @@ GameCheat *CheatManager::GetGameCheat(const std::string &name,
   auto it = cache.find(name);
 
   if (it == cache.end()) {
-    etaHEN_log("No cheat exists for %s", name.c_str());
-    return nullptr;
+    // XML patches can exist for a title without a JSON/MC4/SHN cheat index.
+    it = cache.emplace(name, CheatMetadata{}).first;
+    it->second.title_id = name;
   }
 
   CheatMetadata *meta = &it->second;
@@ -418,6 +679,8 @@ GameCheat *CheatManager::GetGameCheat(const std::string &name,
     cheat = LoadCheat(meta, version, SHN_CHEAT, cheat);
     // if (tmp) cheat = tmp;
   }
+
+  cheat = load_external_xml(name, version, cheat);
 
   if (cheat) {
     if (currentGameCheat != nullptr && currentGameCheat != cheat) {
@@ -556,258 +819,374 @@ extern "C" {
 //
 // Enable/Disable cheat based on the current cheat state
 //
+// kadorna1: all cheat formats use one checked backend. The DMAP transport is
+// from OnionHEN's libonion_proc; ptrace PT_IO fails on some 13.60 game pages.
+static int read_cheat_memory(int pid, int fw, uint64_t addr, void *dst,
+                             size_t len) {
+  return fw >= 0x840 ? onion_proc_copyout(pid, addr, dst, len)
+                     : mdbg_copyout(pid, addr, dst, len);
+}
+static int write_cheat_memory(int pid, int fw, uint64_t addr, const void *src,
+                              size_t len) {
+  return fw >= 0x840 ? onion_proc_copyin(pid, addr, src, len)
+                     : mdbg_copyin(pid, src, addr, len);
+}
+static bool zero_bytes(const ByteArray &bytes) {
+  return !bytes.empty() &&
+         std::all_of(bytes.begin(), bytes.end(),
+                     [](uint8_t b) { return b == 0; });
+}
+
+// Search only reported module sections. An ambiguous or unreadable pattern is
+// rejected; a guessed match can redirect execution into unrelated code.
+static bool scan_module_pattern(int pid, int fw, const module_info_t &module,
+                                const ByteArray &pattern,
+                                const ByteArray &wildcard, uint64_t &match) {
+  if (pattern.empty() || pattern.size() != wildcard.size()) return false;
+  bool found = false;
+  ByteArray bytes(0x4000 + pattern.size() - 1);
+  for (int s = 0; s < MODULE_INFO_MAX_SECTIONS; ++s) {
+    const auto &sec = module.sections[s];
+    if (!sec.vaddr || sec.size < pattern.size() || sec.size > 0x40000000)
+      continue;
+    for (uint64_t off = 0; off + pattern.size() <= sec.size; off += 0x4000) {
+      size_t len = std::min<uint64_t>(bytes.size(), sec.size - off);
+      if (read_cheat_memory(pid, fw, sec.vaddr + off, bytes.data(), len))
+        return false;
+      for (size_t i = 0; i + pattern.size() <= len && i < 0x4000; ++i) {
+        bool same = true;
+        for (size_t j = 0; j < pattern.size(); ++j)
+          if (!wildcard[j] && bytes[i+j] != pattern[j]) { same = false; break; }
+        if (same) {
+          if (found) return false;
+          match = sec.vaddr + off + i;
+          found = true;
+        }
+      }
+    }
+  }
+  return found;
+}
+
+static bool rel32_jump(uint64_t from, uint64_t to, ByteArray &out) {
+  if (from > INT64_MAX || to > INT64_MAX ||
+      from > INT64_MAX - 5) return false;
+  int64_t distance = static_cast<int64_t>(to) -
+                     static_cast<int64_t>(from + 5);
+  if (distance < INT32_MIN || distance > INT32_MAX) return false;
+  out.resize(5); out[0] = 0xe9;
+  uint32_t rel = static_cast<uint32_t>(distance);
+  for (int i = 0; i < 4; ++i) out[i+1] = rel >> (i*8);
+  return true;
+}
+
 bool CheatManager::ToggleCheat(int pid, const std::string &title_id,
                                int cheat_index, std::string &cheat_name) {
-  if (currentGameCheat == nullptr) {
+  if (!currentGameCheat || pid <= 1 || cheat_index < 0 ||
+      static_cast<size_t>(cheat_index) >= currentGameCheat->cheats.size()) {
+    etaHEN_log("Rejected invalid cheat index %d for %s", cheat_index,
+               title_id.c_str());
     return false;
   }
 
-  OrbisKernelSwVersion sys_ver;
-  sceKernelGetProsperoSystemSwVersion(&sys_ver);
-  int fw = (sys_ver.version >> 16);
-
-  if (cheat_index < 0 || cheat_index > currentGameCheat->cheats.size()) {
-    etaHEN_log("Cheat index %d is 0 or greater than the size", cheat_index);
+  OrbisKernelSwVersion sys_ver{};
+  if (sceKernelGetProsperoSystemSwVersion(&sys_ver) != 0)
     return false;
-  }
-  bool status = true;
-
+  const int fw = sys_ver.version >> 16;
   CheatInfo &cheat = currentGameCheat->cheats[cheat_index];
-  etaHEN_log("Toggling cheat %s", cheat.name.c_str());
+  cheat_name = cheat.name;
   module_info_t *target_mod = get_module_handle(pid, cheat.module_name.c_str());
-  etaHEN_log("Target module name: %s", cheat.module_name.c_str());
   if (!target_mod) {
-    etaHEN_log("CheatManager::ToggleCheat: Unable to find %s of cheat %s",
-               cheat.module_name.c_str(), title_id.c_str());
+    etaHEN_log("Cheat target module %s not loaded in pid %d",
+               cheat.module_name.c_str(), pid);
+    return false;
+  }
+  module_info_t *ps2_lib = get_module_handle(pid, "libScePs2EmuMenuDialog.sprx");
+  const bool is_ps2 = ps2_lib != nullptr;
+  free(ps2_lib);
+
+  etaHEN_log("Cheat target %s pid=%d fw=0x%x base=0x%llx size=0x%x",
+             cheat.module_name.c_str(), pid, fw,
+             (unsigned long long)target_mod->sections[0].vaddr,
+             target_mod->sections[0].size);
+
+  if (pt_attach_proc(pid) < 0) {
+    etaHEN_log("Cannot attach to cheat target pid %d", pid);
+    free(target_mod);
     return false;
   }
 
-  bool enabled = false;
-  cheat_name = cheat.name;
-  uint64_t baseAddress = target_mod->sections[0].vaddr;
-  //
-  // Check if is a PS2 game
-  //
-  module_info_t *ps2Lib = get_module_handle(pid, "libScePs2EmuMenuDialog.sprx");
-  bool isPS2 = false;
-
-  if (ps2Lib) {
-    isPS2 = true;
-    free(ps2Lib);
+  bool ok = true;
+  const bool enabling = !cheat.enabled;
+  Mods resolved = enabling ? cheat.mods : cheat.appliedMods;
+  if (resolved.empty()) {
+    etaHEN_log("No resolved memory lines for cheat %s", cheat.name.c_str());
+    ok = false;
   }
 
-  int pt_ret = 0;
-  if (fw >= 0x840) {
-      if (pt_attach_proc(pid) < 0) {
-          etaHEN_log("Unable to ptrace into %d, aborting cheat...", pid);
-          return false;
+  if (ok && enabling) {
+    Mods expanded;
+    for (const CheatMemory &src : resolved) {
+      if (src.addressKind == CheatMemory::DIRECT) {
+        expanded.push_back(src); continue;
       }
+      uint64_t match = 0;
+      if (!scan_module_pattern(pid, fw, *target_mod, src.pattern,
+                               src.wildcard, match) ||
+          (src.patternOffset < 0 &&
+           match < static_cast<uint64_t>(-src.patternOffset)) ||
+          (src.patternOffset > 0 &&
+           match > UINT64_MAX - static_cast<uint64_t>(src.patternOffset))) {
+        etaHEN_log("Pattern absent, ambiguous, or unreadable for %s",
+                   cheat.name.c_str()); ok = false; break;
+      }
+      uint64_t hook = match + src.patternOffset;
+      if (src.addressKind == CheatMemory::MASK) {
+        CheatMemory direct = src;
+        direct.addressKind = CheatMemory::DIRECT;
+        direct.absolute = true; direct.Offset = hook;
+        expanded.push_back(std::move(direct));
+      } else {
+        uint64_t cave = 0;
+        if (!scan_module_pattern(pid, fw, *target_mod, src.targetPattern,
+                                 src.targetWildcard, cave) ||
+            cave > UINT64_MAX - src.On.size() - 5 ||
+            hook > UINT64_MAX - src.jumpSize) {
+          etaHEN_log("Detour target absent/ambiguous for %s",
+                     cheat.name.c_str()); ok = false; break;
+        }
+        ByteArray back, in;
+        if (!rel32_jump(cave + src.On.size(), hook + src.jumpSize, back) ||
+            !rel32_jump(hook, cave, in)) { ok = false; break; }
+        in.resize(src.jumpSize, 0x90);
+        auto direct = [&](uint64_t address, ByteArray value) {
+          CheatMemory mod{};
+          mod.absolute = true; mod.Offset = address;
+          mod.On = std::move(value); mod.restoreOriginal = true;
+          expanded.push_back(std::move(mod));
+        };
+        direct(cave, src.On);
+        direct(cave + src.On.size(), std::move(back));
+        direct(hook, std::move(in));
+      }
+    }
+    if (ok) resolved = std::move(expanded);
   }
 
-  //
-  // Used for Fixing master code references
-  //
-  if (currentGameCheat->masterCodeId < 0 &&
-      // TODO: this check gotta be done in a clever way, maybe associating each
-      // MC depentando to a MC ID
-      (cheat.name.rfind("Master Code") != std::string::npos ||
-       cheat.name.rfind("Mastercode") != std::string::npos)) {
+  // The stock Master Code convention stores an OFF-byte reference in an MC
+  // line. Resolve it only against the enabled master code; never guess an
+  // address when the byte pattern is absent.
+  if (ok && enabling && currentGameCheat->masterCodeId < 0 &&
+      (cheat.name.find("Master Code") != std::string::npos ||
+       cheat.name.find("Mastercode") != std::string::npos)) {
     currentGameCheat->masterCodeId = cheat_index;
-  }
-  //
-  // Fix issues with cheats dependent on the master code (MC). If the master
-  // code is enabled, we may encounter invalid memory that we previously
-  // handled. Some MC-dependent cheats use a relative offset from a "section"
-  // that may not be available. To resolve this, we need to identify at runtime
-  // where the MC-dependent cheat is referencing within the MC code, and then
-  // update the offset field accordingly.
-  //
-  else if (currentGameCheat->masterCodeId >= 0 &&
-           cheat.name.rfind("MC") != std::string::npos &&
-           cheat.mods.size() == 1 && cheat.mods[0].section != 0) {
-    //
-    // Require Master code to be enabled
-    //
-    // if (currentGameCheat->masterCodeId < 0)
-    // {
-    //     etaHEN_log("No master code enabled for cheat!");
-    //     return false;
-    // }
-    //
-    // Check and fix the offsets
-    //
-    etaHEN_log("Fixing Master Code dependent cheat");
-    CheatInfo &masterCode =
-        currentGameCheat->cheats[currentGameCheat->masterCodeId];
-    CheatMemory &mcPatch = masterCode.mods[0];
-    CheatMemory &mcDepentent = cheat.mods[0];
-    //
-    // Search inside the mcPatch where the current cheat modification starts
-    //
-
-    uint64_t mcAddress = mcPatch.absolute ? mcPatch.Offset : baseAddress + mcPatch.Offset;  // 09/10/2025 xZenithy
-
-    std::vector<uint8_t> vPatchedCode(mcPatch.On.size());
-    //
-    // Copy cheat master code
-    //
-    if (fw >= 0x840) {
-        etaHEN_log("Master code address: %#02lx", mcAddress);
-        kernel_mprotect(pid, mcAddress, mcPatch.On.size(), PROT_READ | PROT_WRITE | PROT_EXEC);
-        etaHEN_log("Copying master code...");
-        pt_ret = pt_copyout(pid, mcAddress, vPatchedCode.data(), mcPatch.On.size());
-        etaHEN_log("Master code copied... errno %d %d", pt_ret, pt_errno(pid));
-    }
-    else {
-        mdbg_copyout(pid, mcAddress, vPatchedCode.data(), mcPatch.On.size());
-    }
-    //
-    // Search the cheat inside the Master Code, the "Off" field holds the
-    // original MC code
-    //
-    auto it = std::search(vPatchedCode.begin(), vPatchedCode.end(),
-                          mcDepentent.Off.begin(), mcDepentent.Off.end());
-
-    if (it != vPatchedCode.end()) {
-      int index = std::distance(vPatchedCode.begin(), it);
-      //
-      // Update offsets
-      //
-      mcDepentent.Offset = mcPatch.Offset + index;
+  } else if (ok && enabling && currentGameCheat->masterCodeId >= 0 &&
+             cheat.name.rfind("MC", 0) == 0 && resolved.size() == 1 &&
+             resolved[0].section != 0) {
+    const int master_id = currentGameCheat->masterCodeId;
+    if (static_cast<size_t>(master_id) >= currentGameCheat->cheats.size() ||
+        !currentGameCheat->cheats[master_id].enabled ||
+        currentGameCheat->cheats[master_id].mods.empty()) {
+      etaHEN_log("MC cheat %s requires its enabled Master Code",
+                 cheat.name.c_str());
+      ok = false;
     } else {
-      //
-      // Unable to find it, this means that the Off toggle from the MC dependent
-      // cheat dont set to same value all that remains is a shot in the dark
-      // where we should update the offset by extract the less significant byte
-      // from it
-      //
-      mcDepentent.Offset =
-          ((mcPatch.Offset >> 8) << 8) | (mcDepentent.Offset & 0xff);
+      const CheatMemory &master = currentGameCheat->cheats[master_id].mods[0];
+      if (master.section < 0 || master.section >= MODULE_INFO_MAX_SECTIONS) {
+        ok = false;
+      }
+      const uint64_t base = ok ? target_mod->sections[master.section].vaddr : 0;
+      const uint64_t master_addr = master.absolute ? master.Offset
+                                                   : base + master.Offset;
+      ByteArray live(master.On.size());
+      if (!ok || !master_addr || live.empty() ||
+          read_cheat_memory(pid, fw, master_addr,
+                                           live.data(), live.size()) != 0) {
+        etaHEN_log("Could not read Master Code at 0x%llx",
+                   (unsigned long long)master_addr);
+        ok = false;
+      } else {
+        auto match = std::search(live.begin(), live.end(),
+                                 resolved[0].Off.begin(),
+                                 resolved[0].Off.end());
+        if (resolved[0].Off.empty() || match == live.end()) {
+          etaHEN_log("MC reference not found in Master Code; refusing guess");
+          ok = false;
+        } else {
+          resolved[0].Offset = master.Offset +
+              static_cast<uint64_t>(std::distance(live.begin(), match));
+          resolved[0].section = master.section;
+        }
+      }
     }
   }
 
-  for (auto &mod : cheat.mods) {
-    ssize_t patch_size = mod.On.size();
-    //
-    // If the address is higher
-    //
-    uint64_t addr = (isPS2 || mod.absolute) ? mod.Offset : baseAddress + mod.Offset;  // Absolute address controled by bolean variables // 09/10/2025 xZenithy
+  struct PlannedWrite {
+    CheatMemory *mod;
+    uint64_t addr;
+    ByteArray before;
+    bool needs_cave = false;
+    bool touched = false;
+    uint64_t cave_page = 0;
+    size_t cave_span = 0;
+  };
+  std::vector<PlannedWrite> plan;
+  plan.reserve(resolved.size());
 
-    etaHEN_log("Offset: %#02lx", mod.Offset);
-    etaHEN_log("Addr: %#02lx", addr);
-    // etaHEN_log("Base address: %#02lx %s\n", baseAddress,
-    // target_mod->filename);
-    bool fixCodeCave = false;
-    // bool try_fix_asrl = false;
-    if (cheat.enabled) {
-	  etaHEN_log("Disabling cheat...");
-      if (fw >= 0x840) {
-          kernel_mprotect(pid, addr, patch_size, PROT_READ | PROT_WRITE | PROT_EXEC);
-          etaHEN_log("Restoring original data...");
-          pt_ret = pt_copyin(pid, mod.Off.data(), addr, mod.Off.size());
+  for (CheatMemory &mod : resolved) {
+    if (!ok) break;
+    if (mod.addressKind != CheatMemory::DIRECT || mod.On.empty() ||
+        mod.On.size() > 0x10000 ||
+        (!mod.restoreOriginal && mod.Off.size() != mod.On.size()) ||
+        mod.section < 0 || mod.section >= MODULE_INFO_MAX_SECTIONS) {
+      etaHEN_log("Invalid cheat line in %s", cheat.name.c_str());
+      ok = false;
+      break;
+    }
+    const uint64_t section_base = target_mod->sections[mod.section].vaddr;
+    if (!mod.absolute && !section_base) {
+      etaHEN_log("Missing module section %d for %s", mod.section,
+                 cheat.name.c_str());
+      ok = false;
+      break;
+    }
+    if (!mod.absolute &&
+        mod.Offset > std::numeric_limits<uint64_t>::max() - section_base) {
+      ok = false;
+      break;
+    }
+    const uint64_t addr = (is_ps2 || mod.absolute)
+                              ? mod.Offset : section_base + mod.Offset;
+    if (!addr || addr > std::numeric_limits<uint64_t>::max() - mod.On.size()) {
+      ok = false;
+      break;
+    }
+    for (const PlannedWrite &other : plan) {
+      if (addr < other.addr + other.mod->On.size() &&
+          other.addr < addr + mod.On.size()) {
+        etaHEN_log("Overlapping cheat lines in %s", cheat.name.c_str());
+        ok = false;
+        break;
       }
-      else {
-          mdbg_copyin(pid, mod.Off.data(), addr, mod.Off.size());
+    }
+    if (!ok) break;
+    PlannedWrite item{&mod, addr, ByteArray(mod.On.size())};
+    const int read_rc = read_cheat_memory(pid, fw, addr,
+                                          item.before.data(),
+                                          item.before.size());
+    if (read_rc != 0) {
+      if (enabling && !mod.restoreOriginal &&
+          !mod.codeCaveReloc && zero_bytes(mod.Off)) {
+        item.needs_cave = true;
+      } else {
+        etaHEN_log("Cheat target unreadable addr=0x%llx len=%zu rc=%d; "
+                   "no code cave for nonzero OFF bytes",
+                   (unsigned long long)addr, mod.On.size(), read_rc);
+        ok = false;
+        break;
       }
-      etaHEN_log("Cheat %s disabled, errno %d %d", cheat.name.c_str(), pt_ret, pt_errno(pid));
-      enabled = false;
-    } else {
-      uint8_t *patch_data = mod.On.data();
-      uint8_t *dump_on = new uint8_t[patch_size];
-      bzero(dump_on, patch_size);
+    } else if (enabling && !mod.restoreOriginal &&
+               item.before != mod.Off) {
+      etaHEN_log("Original bytes differ for %s at 0x%llx; refusing patch",
+                 cheat.name.c_str(), (unsigned long long)addr);
+      ok = false;
+      break;
+    } else if (!enabling && item.before != mod.On) {
+      etaHEN_log("Live bytes changed for %s at 0x%llx; refusing restore",
+                 cheat.name.c_str(), (unsigned long long)addr);
+      ok = false;
+      break;
+    }
+    plan.push_back(std::move(item));
+  }
 
-    // fix_aslr:
-    //     if (try_fix_asrl)
-    //     {
-    //         etaHEN_log("Trying to fix non-ASLR address");
-    //         addr = baseAddress + (mod.Offset - NO_ASLR_ADDR_PS4);
-    //         etaHEN_log("New address %#02lx\n", addr);
-    //     }
-    relocAndPatch:
-      if (fixCodeCave) {
-        //
-        // Fix offset on code caves that don't exist due the process layout
-        //
-        if (fw < 0x840) {
-              if (pt_attach_proc(pid) < 0) {
-                  etaHEN_log("Unable to ptrace into %d, aborting cheat...", pid);
-                  return false;
-              }
-        }
-        // addr = baseAddress + mod.Offset;
-        uint64_t mem = pt_mmap(pid, ROUND_PG_DOWN(addr),
-                               ROUND_PG(mod.On.size()), PROT_READ | PROT_WRITE,
-                               MAP_PRIVATE | MAP_ANONYNMOUS, -1, 0);
-        etaHEN_log("Code Cave Cheat Mem => %02llx", mem);
-        if (mem == -1) {
-          etaHEN_log("Unable to fix codecave memory! game must be restarted "
-                     "for enabling this cheat!");
-          status = false;
-          break;
-        }
-        etaHEN_log("Making it executable...");
-        kernel_mprotect(pid, mem, ROUND_PG(mod.On.size()),
-                        PROT_READ | PROT_EXEC | PROT_WRITE);
-
-        if (fw < 0x840) {
-            pt_detach_proc(pid, 0);
-        }
-        etaHEN_log("Ready to continue...");
+  // Map only an explicitly zero-filled code cave after all ordinary lines
+  // have passed preflight. A failed direct write must never create a page.
+  std::vector<std::pair<uint64_t, size_t>> created_caves;
+  for (PlannedWrite &item : plan) {
+    if (!ok || !item.needs_cave) break;
+    const uint64_t end = item.addr + item.mod->On.size();
+    if (end > std::numeric_limits<uint64_t>::max() - (PS5_PAGE_SIZE - 1)) {
+      ok = false; break;
+    }
+    item.cave_page = ROUND_PG_DOWN(item.addr);
+    item.cave_span = ROUND_PG(end) - item.cave_page;
+    if (item.cave_span == 0 || item.cave_span > 0x10000) {
+      ok = false; break;
+    }
+    if (read_cheat_memory(pid, fw, item.addr, item.before.data(),
+                          item.before.size()) != 0) {
+      intptr_t mapped = pt_mmap(pid, item.cave_page, item.cave_span,
+                                PROT_READ | PROT_WRITE,
+                                MAP_PRIVATE | MAP_ANON, -1, 0);
+      if (static_cast<uint64_t>(mapped) != item.cave_page) {
+        etaHEN_log("Code cave map failed at 0x%llx, returned 0x%llx",
+                   (unsigned long long)item.cave_page,
+                   (unsigned long long)mapped);
+        if (mapped > 0) (void)pt_munmap(pid, mapped, item.cave_span);
+        ok = false; break;
       }
-
-	  etaHEN_log("Enabling cheat %s...", cheat.name.c_str());
-      if (fw >= 0x840) {
-          kernel_mprotect(pid, addr, patch_size, PROT_READ | PROT_WRITE | PROT_EXEC);
-          etaHEN_log("Applying patch...");
-          pt_ret = pt_copyin(pid, patch_data, addr, patch_size);
-          etaHEN_log("Patch applied, verifying... errrno %d %d", pt_ret, pt_errno(pid));
-          kernel_mprotect(pid, addr, patch_size, PROT_READ | PROT_WRITE | PROT_EXEC);
-          etaHEN_log("Reading back patched data...");
-          pt_ret = pt_copyout(pid, addr, dump_on, patch_size);
-          etaHEN_log("Data read back, comparing... errrno %d %d", pt_ret, pt_errno(pid));
-      }
-      else {
-          mdbg_copyin(pid, patch_data, addr, patch_size);
-          mdbg_copyout(pid, addr, dump_on, patch_size);
-      }
-      enabled = true;
-      //
-      // Checking if patch was applied successfully
-      //
-      for (int j = 0; j < patch_size; ++j) {
-        if (dump_on[j] != patch_data[j]) {
-          // if (!try_fix_asrl)
-          // {
-          //     try_fix_asrl = true;
-          //     goto fix_aslr;
-          // }
-
-          if (!mod.codeCaveReloc) {
-            mod.codeCaveReloc = true;
-            fixCodeCave = true;
-            goto relocAndPatch;
-          } else {
-            etaHEN_log("Failed to activate cheat find %s of cheat %s",
-                       cheat.module_name.c_str(), title_id.c_str());
-            status = false;
-            enabled = false;
-            break;
-          }
-        }
-      }
-
-      delete[] dump_on;
+      created_caves.emplace_back(item.cave_page, item.cave_span);
+    }
+    if (kernel_mprotect(pid, item.cave_page, item.cave_span,
+                        PROT_READ | PROT_WRITE | PROT_EXEC) != 0 ||
+        read_cheat_memory(pid, fw, item.addr, item.before.data(),
+                          item.before.size()) != 0 ||
+        !zero_bytes(item.before)) {
+      etaHEN_log("Code cave was not blank/readable at 0x%llx",
+                 (unsigned long long)item.addr);
+      ok = false; break;
     }
   }
 
-  cheat.enabled = enabled;
- // pt_continue(pid);
-  if (fw >= 0x840) {
-      pt_ret = pt_detach_proc(pid, 0);
-      etaHEN_log("Detached from process %d, errno %d %d", pid, pt_ret,
-          pt_errno(pid));
+  if (ok) {
+    for (PlannedWrite &item : plan) {
+      const ByteArray &wanted = enabling ? item.mod->On : item.mod->Off;
+      if (enabling && item.mod->restoreOriginal)
+        item.mod->Off = item.before;
+      item.touched = true;
+      ByteArray verify(wanted.size());
+      const int wr = write_cheat_memory(pid, fw, item.addr,
+                                        wanted.data(), wanted.size());
+      const int rd = wr == 0
+          ? read_cheat_memory(pid, fw, item.addr, verify.data(), verify.size())
+          : -1;
+      if (wr != 0 || rd != 0 || verify != wanted) {
+        etaHEN_log("Cheat write/verify failed %s addr=0x%llx wr=%d rd=%d",
+                   cheat.name.c_str(), (unsigned long long)item.addr, wr, rd);
+        ok = false;
+        break;
+      }
+      if (item.needs_cave) item.mod->codeCaveReloc = true;
+    }
   }
-  return status;
+
+  if (!ok) {
+    for (auto it = plan.rbegin(); it != plan.rend(); ++it) {
+      if (it->touched &&
+          write_cheat_memory(pid, fw, it->addr, it->before.data(),
+                             it->before.size()) != 0)
+        etaHEN_log("Cheat rollback failed at 0x%llx",
+                   (unsigned long long)it->addr);
+    }
+    for (auto it = created_caves.rbegin(); it != created_caves.rend(); ++it)
+      (void)pt_munmap(pid, it->first, it->second);
+  }
+
+  const int detach_rc = pt_detach_proc(pid, 0);
+  if (detach_rc != 0) {
+    etaHEN_log("Cheat target detach failed pid=%d errno=%d", pid, errno);
+    ok = false;
+  }
+  if (ok) {
+    cheat.enabled = enabling;
+    if (enabling) cheat.appliedMods = std::move(resolved);
+    else cheat.appliedMods.clear();
+  }
+  free(target_mod);
+  etaHEN_log("Cheat %s %s: %s", cheat.name.c_str(),
+             enabling ? "enable" : "disable", ok ? "verified" : "rejected");
+  return ok;
 }
 
 GameCheat *
@@ -823,14 +1202,20 @@ CheatManager::CheatManagerFormats::ParseJSONCheat(const std::string &filename,
 
   int cheat_fd = open(filename.c_str(), O_RDONLY);
 
-  if (!cheat_fd) {
+  if (cheat_fd < 0) {
     etaHEN_log("CheatManager: Unable to open %s!", filename.c_str());
     return cheat;
   }
 
+  if (st.st_size <= 0 || st.st_size > 2 * 1024 * 1024) {
+    close(cheat_fd);
+    return cheat;
+  }
   char *cheat_data = (char *)calloc(st.st_size + 1, sizeof(char));
+  if (!cheat_data) { close(cheat_fd); return cheat; }
 
-  if (read(cheat_fd, cheat_data, st.st_size) < 0) {
+  if (read(cheat_fd, cheat_data, st.st_size) != st.st_size) {
+    close(cheat_fd);
     free(cheat_data);
     etaHEN_log("CheatManager: Unable to read file %s", filename.c_str());
     return cheat;
@@ -846,6 +1231,7 @@ CheatManager::CheatManagerFormats::ParseJSONCheat(const std::string &filename,
     cheat_json = nlohmann::json::parse(cheat_data);
   } catch (const std::exception &e) {
     etaHEN_log("CheatManager: Failed to parse json: %s", e.what());
+    free(cheat_data);
     return cheat;
   }
 
@@ -912,29 +1298,34 @@ CheatManager::CheatManagerFormats::ParseJSONCheat(const std::string &filename,
                 off = memory["off"];
               }
               if (memory.contains("section")) {
-                section = memory["section"];
+                section = memory["section"].is_string()
+                    ? memory["section"].get<std::string>()
+                    : memory["section"].dump();
               }
 
               if (on.size() && off.size() && offset.size()) {
-                CheatMemory mem;
-                mem.section = 0;
-                mem.codeCaveReloc = false;
-
-                mem.Offset = strtol(offset.c_str(), nullptr, 16);
-                mem.On = Converters::unhexlify(on);
-                mem.Off = Converters::unhexlify(off);
+                CheatMemory mem{};
+                if (!parse_hex_address(offset, mem.Offset) ||
+                    !parse_hex_bytes(on, mem.On) ||
+                    !parse_hex_bytes(off, mem.Off) ||
+                    mem.On.size() != mem.Off.size()) {
+                  etaHEN_log("Skipping invalid JSON cheat line in %s",
+                             filename.c_str());
+                  continue;
+                }
 
                 if (section.size()) {
                   int section_num = atoi(section.c_str());
-                  if (section_num < MODULE_INFO_MAX_SECTIONS)
-                    mem.section = section_num;
+                  if (section_num < 0 || section_num >= MODULE_INFO_MAX_SECTIONS)
+                    continue;
+                  mem.section = section_num;
                 }
                 mod_info.mods.push_back(mem);
               }
             }
           }
         }
-        cheat->cheats.push_back(mod_info);
+        if (!mod_info.mods.empty()) cheat->cheats.push_back(mod_info);
       }
     }
   }
@@ -965,7 +1356,7 @@ success:
 GameCheat *
 CheatManager::CheatManagerFormats::ParseMC4Cheat(const std::string &filename,
                                                  GameCheat *parsed) {
-  GameCheat *cheat = nullptr;
+  GameCheat *cheat = parsed;
   struct stat st;
   etaHEN_log("Loading MC4 script %s!", filename.c_str());
 
@@ -977,15 +1368,20 @@ CheatManager::CheatManagerFormats::ParseMC4Cheat(const std::string &filename,
 
   int cheat_fd = open(filename.c_str(), O_RDONLY);
 
-  if (!cheat_fd) {
+  if (cheat_fd < 0) {
     etaHEN_log("CheatManager::ParseMC4Cheat: Unable to open %s!",
                filename.c_str());
     return cheat;
   }
 
+  if (st.st_size <= 0 || st.st_size > 2 * 1024 * 1024) {
+    close(cheat_fd); return cheat;
+  }
   char *cheat_data = (char *)calloc(st.st_size + 1, sizeof(char));
+  if (!cheat_data) { close(cheat_fd); return cheat; }
 
-  if (read(cheat_fd, cheat_data, st.st_size) < 0) {
+  if (read(cheat_fd, cheat_data, st.st_size) != st.st_size) {
+    close(cheat_fd);
     free(cheat_data);
     etaHEN_log("CheatManager::ParseMC4Cheat: Unable to read file %s",
                filename.c_str());
@@ -1045,15 +1441,20 @@ CheatManager::CheatManagerFormats::ParseSHNCheat(const std::string &filename,
 
   int cheat_fd = open(filename.c_str(), O_RDONLY);
 
-  if (!cheat_fd) {
+  if (cheat_fd < 0) {
     etaHEN_log("CheatManager::ParseSHNCheat: Unable to open %s!",
                filename.c_str());
     return cheat;
   }
 
+  if (st.st_size <= 0 || st.st_size > 2 * 1024 * 1024) {
+    close(cheat_fd); return cheat;
+  }
   char *cheat_data = (char *)calloc(st.st_size + 1, sizeof(char));
+  if (!cheat_data) { close(cheat_fd); return cheat; }
 
-  if (read(cheat_fd, cheat_data, st.st_size) < 0) {
+  if (read(cheat_fd, cheat_data, st.st_size) != st.st_size) {
+    close(cheat_fd);
     free(cheat_data);
     etaHEN_log("CheatManager::ParseSHNCheat: Unable to read file %s",
                filename.c_str());
@@ -1065,7 +1466,7 @@ CheatManager::CheatManagerFormats::ParseSHNCheat(const std::string &filename,
   std::string cheat_xml = std::string((char *)cheat_data);
   cheat = CheatManagerFormats::ParseXMLCheat(cheat_xml, cheat);
 
-  if (!parsed) {
+  if (!cheat) {
     etaHEN_log("CheatManager::ParseSHNCheat failed to parse SHN file %s!",
                filename.c_str());
   }
@@ -1087,9 +1488,11 @@ CheatManager::CheatManagerFormats::ParseXMLCheat(const std::string &xml,
 
   if (result) {
     pugi::xml_node trainer = doc.child("Trainer");
+    if (!trainer) return cheat;
     std::string process_target = trainer.attribute("Process").as_string();
     std::string name = trainer.attribute("Game").as_string();
     std::string author = trainer.attribute("Moder").as_string();
+    if (process_target.empty() || name.empty()) return cheat;
 
     if (!cheat) {
       cheat = new GameCheat;
@@ -1097,7 +1500,7 @@ CheatManager::CheatManagerFormats::ParseXMLCheat(const std::string &xml,
       cheat->masterCodeId = -1;
     }
 
-    cheat->authors.push_back(author);
+    if (!author.empty()) cheat->authors.push_back(author);
     //
     // Parse mods
     //
@@ -1124,34 +1527,29 @@ CheatManager::CheatManagerFormats::ParseXMLCheat(const std::string &xml,
         //     off.c_str()
         // );
 
-        CheatMemory mem;
-        mem.codeCaveReloc = false;
-        mem.section = 0;
-        if (on.size() && off.size() && offset.size()) {
-          //
-          // Remove the hyphen from the bytearray string
-          //
-          on.erase(std::remove(on.begin(), on.end(), '-'), on.end());
-          off.erase(std::remove(off.begin(), off.end(), '-'), off.end());
-          //
-          // Convert
-          //
-          mem.Offset = strtol(offset.c_str(), NULL, 16);
-          mem.On = Converters::unhexlify(on);
-          mem.Off = Converters::unhexlify(off);
-          mem.absolute = !absolute.empty();  // false if missing, true absolute address // 09/10/2025 xZenithy
+        CheatMemory mem{};
+        if (!parse_hex_address(offset, mem.Offset) ||
+            !parse_hex_bytes(on, mem.On) ||
+            !parse_hex_bytes(off, mem.Off) ||
+            mem.On.size() != mem.Off.size()) {
+          etaHEN_log("Skipping malformed Trainer XML line for %s",
+                     cheatTitle.c_str());
+          continue;
         }
-
-        if (section.size()) {
+        if (!section.empty()) {
           int section_num = atoi(section.c_str());
-          if (section_num < MODULE_INFO_MAX_SECTIONS)
-            mem.section = section_num;
+          if (section_num < 0 || section_num >= MODULE_INFO_MAX_SECTIONS)
+            continue;
+          mem.section = section_num;
         }
-
-        mod_info.mods.push_back(mem);
+        std::transform(absolute.begin(), absolute.end(), absolute.begin(),
+                       [](unsigned char c) { return std::tolower(c); });
+        mem.absolute = absolute == "1" || absolute == "true" ||
+                       absolute == "yes";
+        mod_info.mods.push_back(std::move(mem));
       }
 
-      cheat->cheats.push_back(mod_info);
+      if (!mod_info.mods.empty()) cheat->cheats.push_back(std::move(mod_info));
     }
   }
 

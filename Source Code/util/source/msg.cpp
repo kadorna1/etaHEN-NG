@@ -45,6 +45,11 @@ extern bool is_handler_enabled;
 #include <memory>
 #include <sfo.hpp>
 #include <sstream>
+#include <filesystem>
+#include <cctype>
+extern "C" {
+#include <minizip/unzip.h>
+}
 
 extern pthread_t cmd_server;
 void* runCommandNControlServer(void*);
@@ -63,6 +68,178 @@ extern uintptr_t code_addr;
 extern char ip_address[];
 
 int DaemonSocket = 0;
+
+// kadorna1: source-owned XML trees are staged and swapped only after a full
+// archive extraction. Itemzflow uses illusionyy's PS-Game-Patch collection;
+// its application is credited separately from the patch authors in the XML.
+static const char *patch_repos[] = {
+    "illusionyy/PS-Game-Patch", "Vivian1987/CheatRunner_Patches",
+    "Encapsulate/GoldHEN_Patch_Repository", "sharpemu/ps5patches",
+    "sharpemu/ps4patches"};
+
+static bool safe_patch_entry(const std::string &path) {
+  if (path.empty() || path[0] == '/' || path.find('\\') != std::string::npos)
+    return false;
+  size_t start = 0;
+  while (start < path.size()) {
+    size_t end = path.find('/', start);
+    std::string part = path.substr(start, end == std::string::npos
+                                           ? end : end - start);
+    if (part.empty() || part == "." || part == "..") return false;
+    if (end == std::string::npos) break;
+    start = end + 1;
+  }
+  return true;
+}
+
+static bool extract_patch_archive(const std::string &archive,
+                                  const std::string &stage, int source,
+                                  int &installed) {
+  unzFile zip = unzOpen(archive.c_str());
+  if (!zip) return false;
+  int status = unzGoToFirstFile(zip);
+  bool good = status == UNZ_OK;
+  uint64_t total = 0;
+  int entries = 0;
+  installed = 0;
+  while (status == UNZ_OK && good) {
+    char name[1024] = {};
+    unz_file_info info{};
+    if (unzGetCurrentFileInfo(zip, &info, name, sizeof(name), nullptr, 0,
+                              nullptr, 0) != UNZ_OK ||
+        info.size_filename >= sizeof(name)) { good = false; break; }
+    if (++entries > 12000) { good = false; break; }
+    std::string entry(name);
+    size_t root_slash = entry.find('/');
+    if (root_slash == std::string::npos) {
+      status = unzGoToNextFile(zip); continue;
+    }
+    entry.erase(0, root_slash + 1);
+    if (entry.empty() || entry.back() == '/') {
+      status = unzGoToNextFile(zip); continue;
+    }
+    if (!safe_patch_entry(entry)) { good = false; break; }
+    const char *folder = nullptr;
+    const char *platform = nullptr;
+    if (source == 0 || source == 2) {
+      if (entry.rfind("patches/xml_prospero/", 0) == 0) {
+        folder = "patches/xml_prospero/"; platform = "xml_prospero";
+      } else if (entry.rfind("patches/xml/", 0) == 0) {
+        folder = "patches/xml/"; platform = "xml";
+      }
+    } else if (source == 1) {
+      if (entry.rfind("xml_prospero/", 0) == 0) {
+        folder = "xml_prospero/"; platform = "xml_prospero";
+      } else if (entry.rfind("xml/", 0) == 0) {
+        folder = "xml/"; platform = "xml";
+      }
+    } else if (source == 3 &&
+               entry.rfind("prospero_patches/", 0) == 0) {
+      folder = "prospero_patches/"; platform = "xml_prospero";
+    } else if (source == 4 &&
+               entry.rfind("orbis_patches/", 0) == 0) {
+      folder = "orbis_patches/"; platform = "xml";
+    }
+    if (!folder) { status = unzGoToNextFile(zip); continue; }
+    std::string relative = entry.substr(strlen(folder));
+    std::string extension = std::filesystem::path(relative).extension().string();
+    std::transform(extension.begin(), extension.end(), extension.begin(),
+                   [](unsigned char c){return std::tolower(c);});
+    if (extension != ".xml" || !safe_patch_entry(relative)) {
+      status = unzGoToNextFile(zip); continue;
+    }
+    if (info.uncompressed_size == 0 || info.uncompressed_size > 2*1024*1024 ||
+        total + info.uncompressed_size > 64*1024*1024) {
+      good = false; break;
+    }
+    // ZIP Unix mode 0120000 denotes a symlink. Never create one in a
+    // downloaded source tree.
+    if (((info.external_fa >> 16) & 0170000) == 0120000) {
+      good = false; break;
+    }
+    std::filesystem::path output = std::filesystem::path(stage) /
+                                    platform / relative;
+    std::error_code ec;
+    std::filesystem::create_directories(output.parent_path(), ec);
+    if (ec || unzOpenCurrentFile(zip) != UNZ_OK) { good = false; break; }
+    int fd = open(output.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) { unzCloseCurrentFile(zip); good = false; break; }
+    char buffer[8192]; int got;
+    uint64_t written = 0;
+    while ((got = unzReadCurrentFile(zip, buffer, sizeof(buffer))) > 0) {
+      if (write(fd, buffer, got) != got) { good = false; break; }
+      written += got;
+      if (written > info.uncompressed_size) { good = false; break; }
+    }
+    close(fd);
+    if (unzCloseCurrentFile(zip) != UNZ_OK || got < 0 ||
+        written != info.uncompressed_size) good = false;
+    if (!good) break;
+    total += written; ++installed;
+    status = unzGoToNextFile(zip);
+  }
+  if (status != UNZ_END_OF_LIST_OF_FILE && status != UNZ_OK) good = false;
+  unzClose(zip);
+  return good && installed > 0;
+}
+
+static bool download_patch_source(int source) {
+  if (source < 0 || source >= 5) return false;
+  const std::string repo = patch_repos[source];
+  const std::string root = "/data/etaHEN/patches/sources";
+  const std::string target = root + "/" + std::to_string(source);
+  const std::string stage = root + "/.staging_" + std::to_string(source);
+  const std::string backup = root + "/.backup_" + std::to_string(source);
+  const std::string info = root + "/.info_" + std::to_string(source);
+  const std::string archive = root + "/.archive_" + std::to_string(source);
+  std::error_code ec;
+  std::filesystem::create_directories(root, ec);
+  if (ec) return false;
+  const std::string api = "https://api.github.com/repos/" + repo +
+                          "/commits/main";
+  if (!download_file(api.c_str(), info.c_str())) return false;
+  std::ifstream stream(info);
+  nlohmann::json response = nlohmann::json::parse(stream, nullptr, false);
+  std::filesystem::remove(info, ec);
+  if (!response.is_object() || !response.contains("sha") ||
+      !response["sha"].is_string()) return false;
+  std::string sha = response["sha"].get<std::string>();
+  if (sha.size() != 40 || !std::all_of(sha.begin(), sha.end(),
+      [](unsigned char c){return std::isxdigit(c);})) return false;
+  std::ifstream current(target + "/revision");
+  std::string old;
+  if (current >> old && old == sha) {
+    notify(true, "%s XML patches are up to date", repo.c_str());
+    return true;
+  }
+  const std::string url = "https://api.github.com/repos/" + repo +
+                          "/zipball/" + sha;
+  if (!download_file(url.c_str(), archive.c_str())) return false;
+  std::filesystem::remove_all(stage, ec);
+  std::filesystem::create_directories(stage, ec);
+  if (ec) return false;
+  int installed = 0;
+  bool extracted = extract_patch_archive(archive, stage, source, installed);
+  std::filesystem::remove(archive, ec);
+  if (!extracted) { std::filesystem::remove_all(stage, ec); return false; }
+  { std::ofstream revision(stage + "/revision"); revision << sha << '\n';
+    if (!revision.good()) return false; }
+  std::filesystem::remove_all(backup, ec);
+  if (std::filesystem::exists(target, ec)) {
+    std::filesystem::rename(target, backup, ec);
+    if (ec) return false;
+  }
+  std::filesystem::rename(stage, target, ec);
+  if (ec) {
+    std::error_code ignored;
+    if (std::filesystem::exists(backup, ignored))
+      std::filesystem::rename(backup, target, ignored);
+    return false;
+  }
+  std::filesystem::remove_all(backup, ec);
+  notify(true, "Installed %d XML patches from %s", installed, repo.c_str());
+  return true;
+}
 
 bool startDirectPKGInstaller(bool is_v2);
 bool if_exists(const char *path);
@@ -664,6 +841,16 @@ void handleIPC(struct clientArgs *client, std::string &inputStr,
       etaHEN_log("Could not save %s cheat source revision", repo_name);
     notify(true, "Successfully updated & refreshed etaHEN Cheats from %s", repo_name);
     reply(sender_app, false);
+    break;
+  }
+  case BREW_UTIL_DOWNLOAD_PATCHES: {
+    int source = json_getInteger(json_getProperty(my_json, "repo"));
+    if (!download_patch_source(source)) {
+      etaHEN_log("Could not update XML patch source %d", source);
+      reply(sender_app, true);
+    } else {
+      reply(sender_app, false);
+    }
     break;
   }
   case BREW_UTIL_DOWNLOAD_KSTUFF: {

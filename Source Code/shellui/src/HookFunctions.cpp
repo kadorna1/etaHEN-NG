@@ -1460,6 +1460,19 @@ void* download_cheats_thr(void*){
     return nullptr;
 }
 
+void* download_patches_thr(void*) {
+    if (cheat_action_in_progress.exchange(true)) {
+        notify("A cheats or patches download is already in progress");
+        return nullptr;
+    }
+    IPC_Client& util_ipc = IPC_Client::getInstance(true);
+    if (!util_ipc.Cheats_Action(DOWNLOAD_PATCHES,
+                                global_conf.selected_patch_repo))
+        notify("XML patch download failed; check klog for details");
+    cheat_action_in_progress.store(false);
+    return nullptr;
+}
+
 void* reload_cheats_thr(void*){
     if(cheat_action_in_progress.exchange(true)){
         notify("Cheat action already in progress, please wait for it to complete...");
@@ -1500,6 +1513,7 @@ int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
     const std::vector<std::string> excludedIds = {
         "id_download_store",
         "id_dl_cheats",
+        "id_dl_patches",
         "id_reload_cheats",
         "id_save_rp_info"
     };
@@ -1956,6 +1970,11 @@ int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
             Klog = !Klog;
         }//
     }
+    else if (id == "id_dl_patches") {
+        pthread_t thr;
+        pthread_create(&thr, nullptr, download_patches_thr, nullptr);
+        pthread_detach(thr);
+    }
     else if (id == "id_dpi_service") {
         if (atoi(value.c_str()) == DPI) {
             shellui_log("DPI already %s", DPI ? "Enabled" : "Disabled");
@@ -2034,6 +2053,10 @@ int OnPress_Hook(MonoObject* Instance, MonoObject* element, MonoObject* e)
         if (repo >= CHEATS_REPO_ETAHEN && repo <= CHEATS_REPO_KYLIN_CORE)
             selected_cheats_repo = static_cast<cheats_repo_source>(repo);
         shellui_log("Selected cheats repo: %d", selected_cheats_repo);
+    }
+    else if (id == "id_selected_patch_repo") {
+        int repo = atoi(value.c_str());
+        if (repo >= 0 && repo < 5) global_conf.selected_patch_repo = repo;
     }
     else if (id == "id_lite_mode") {
         if (atoi(value.c_str()) == lite_mode) {
@@ -2749,6 +2772,10 @@ int OnPreCreate_Hook(MonoObject* Instance, MonoObject* element) {
     else if (id == "id_selected_cheats_repo") {
         s_MonoText = mono_string_new(Root_Domain,
                                     std::to_string(global_conf.selected_cheats_repo).c_str());
+    }
+    else if (id == "id_selected_patch_repo") {
+        s_MonoText = mono_string_new(Root_Domain,
+                                    std::to_string(global_conf.selected_patch_repo).c_str());
     }
     else if (id == "id_start_opt") {
         int opt = global_conf.start_option;

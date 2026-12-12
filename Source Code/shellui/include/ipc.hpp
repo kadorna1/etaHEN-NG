@@ -44,6 +44,7 @@ along with this program; see the file COPYING. If not, see
 enum Cheat_Actions {
   DOWNLOAD_CHEATS = 0,
   RELOAD_CHEATS,
+  DOWNLOAD_PATCHES,
 };
 
 extern bool is_testkit, cheats_shortcut_activate;
@@ -484,6 +485,9 @@ public:
       break;
     case RELOAD_CHEATS:
       cmd = BREW_UTIL_RELOAD_CHEATS;
+      break;
+    case DOWNLOAD_PATCHES:
+      cmd = BREW_UTIL_DOWNLOAD_PATCHES;
       break;
     default:
       shellui_log("Invalid action");

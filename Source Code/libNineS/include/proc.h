@@ -21,7 +21,7 @@
 
 typedef struct {
 	uint64_t vaddr;
-	uint64_t size;
+	uint32_t size;
     uint32_t prot;
 } module_section_t;
 
