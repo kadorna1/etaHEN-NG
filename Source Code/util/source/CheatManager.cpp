@@ -877,9 +877,36 @@ static int read_cheat_memory(int pid, int fw, uint64_t addr, void *dst,
                      : mdbg_copyout(pid, addr, dst, len);
 }
 static int write_cheat_memory(int pid, int fw, uint64_t addr, const void *src,
-                              size_t len) {
-  return fw >= 0x840 ? onion_proc_copyin(pid, addr, src, len)
-                     : mdbg_copyin(pid, src, addr, len);
+                              size_t len, int section_prot) {
+  if (fw < 0x840) return mdbg_copyin(pid, src, addr, len);
+  if (section_prot < 0) return pt_copyin(pid, src, addr, len);
+  if ((section_prot & PROT_EXEC) == 0)
+    return onion_proc_copyin(pid, addr, src, len);
+
+  // An executable image can be mapped copy-on-write. A DMAP write updates
+  // the physical backing page without taking the process VM write path.
+  // Use ptrace for code, and reject the line if that virtual write fails.
+  if (addr > UINT64_MAX - len - (PS5_PAGE_SIZE - 1)) return -1;
+  const uint64_t page = ROUND_PG_DOWN(addr);
+  const uint64_t span = ROUND_PG(addr + len) - page;
+  if (!span || span > 0x20000 ||
+      kernel_mprotect(pid, page, span,
+                      section_prot | PROT_WRITE) != 0)
+    return -1;
+  const int rc = pt_copyin(pid, src, addr, len);
+  const int restore_rc = kernel_mprotect(pid, page, span, section_prot);
+  return rc == 0 && restore_rc == 0 ? 0 : -1;
+}
+
+static int module_section_prot(const module_info_t &module, uint64_t addr,
+                               size_t len) {
+  for (const auto &section : module.sections) {
+    if (section.vaddr && section.size && addr >= section.vaddr &&
+        addr - section.vaddr <= section.size &&
+        len <= section.size - (addr - section.vaddr))
+      return static_cast<int>(section.prot);
+  }
+  return -1;
 }
 static bool zero_bytes(const ByteArray &bytes) {
   return !bytes.empty() &&
@@ -1076,6 +1103,7 @@ bool CheatManager::ToggleCheat(int pid, const std::string &title_id,
     CheatMemory *mod;
     uint64_t addr;
     ByteArray before;
+    int section_prot = -1;
     bool needs_cave = false;
     bool touched = false;
     uint64_t cave_page = 0;
@@ -1112,6 +1140,8 @@ bool CheatManager::ToggleCheat(int pid, const std::string &title_id,
       ok = false;
       break;
     }
+    const int section_prot = module_section_prot(*target_mod, addr,
+                                                mod.On.size());
     for (const PlannedWrite &other : plan) {
       if (addr < other.addr + other.mod->On.size() &&
           other.addr < addr + mod.On.size()) {
@@ -1121,7 +1151,7 @@ bool CheatManager::ToggleCheat(int pid, const std::string &title_id,
       }
     }
     if (!ok) break;
-    PlannedWrite item{&mod, addr, ByteArray(mod.On.size())};
+    PlannedWrite item{&mod, addr, ByteArray(mod.On.size()), section_prot};
     const int read_rc = read_cheat_memory(pid, fw, addr,
                                           item.before.data(),
                                           item.before.size());
@@ -1148,6 +1178,24 @@ bool CheatManager::ToggleCheat(int pid, const std::string &title_id,
       ok = false;
       break;
     }
+    if (section_prot < 0 && !mod.absolute) {
+      const bool cave = item.needs_cave || mod.codeCaveReloc ||
+                        (enabling && zero_bytes(mod.Off));
+      if (!cave) {
+        etaHEN_log("Cheat %s addr=0x%llx is outside %s module sections",
+                   cheat.name.c_str(), (unsigned long long)addr,
+                   cheat.module_name.c_str());
+        ok = false;
+        break;
+      }
+      item.section_prot = PROT_READ | PROT_WRITE | PROT_EXEC;
+    }
+    etaHEN_log("Cheat %s addr=0x%llx prot=0x%x backend=%s",
+               cheat.name.c_str(), (unsigned long long)addr,
+               item.section_prot,
+               fw < 0x840 ? "mdbg" :
+               item.section_prot < 0 || item.section_prot & PROT_EXEC
+                   ? "ptrace" : "DMAP");
     plan.push_back(std::move(item));
   }
 
@@ -1198,7 +1246,8 @@ bool CheatManager::ToggleCheat(int pid, const std::string &title_id,
       item.touched = true;
       ByteArray verify(wanted.size());
       const int wr = write_cheat_memory(pid, fw, item.addr,
-                                        wanted.data(), wanted.size());
+                                        wanted.data(), wanted.size(),
+                                        item.section_prot);
       const int rd = wr == 0
           ? read_cheat_memory(pid, fw, item.addr, verify.data(), verify.size())
           : -1;
@@ -1216,7 +1265,7 @@ bool CheatManager::ToggleCheat(int pid, const std::string &title_id,
     for (auto it = plan.rbegin(); it != plan.rend(); ++it) {
       if (it->touched &&
           write_cheat_memory(pid, fw, it->addr, it->before.data(),
-                             it->before.size()) != 0)
+                             it->before.size(), it->section_prot) != 0)
         etaHEN_log("Cheat rollback failed at 0x%llx",
                    (unsigned long long)it->addr);
     }
