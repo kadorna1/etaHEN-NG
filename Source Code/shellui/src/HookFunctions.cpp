@@ -2497,8 +2497,8 @@ uint64_t GetManifestResourceStream_Hook(uint64_t inst, MonoString* FileName) {
         is_hb_loader = true;
     }
 
-    // kadorna1: both retail and TestKit Toolbox menus can open Sony's
-    // unmodified legacy Debug Settings resource through og_debug.xml.
+    // The TestKit menu's og_debug.xml alias preserves Sony's unmodified
+    // legacy Debug Settings resource separately from the retail shortcut.
     if((resourceName == "Sce.Vsh.ShellUI.Legacy.src.Sce.Vsh.ShellUI.Settings.Plugins.og_debug.xml")){
        // shellui_log("Sce.Vsh.ShellUI.Legacy.src.Sce.Vsh.ShellUI.Settings.Plugins.og_debug.xml 111111111");
         return GetManifestResourceStream_Original(inst, mono_string_new(Root_Domain, debug_settings_xml.c_str()));
