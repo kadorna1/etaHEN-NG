@@ -889,12 +889,20 @@ static int write_cheat_memory(int pid, int fw, uint64_t addr, const void *src,
   if (addr > UINT64_MAX - len - (PS5_PAGE_SIZE - 1)) return -1;
   const uint64_t page = ROUND_PG_DOWN(addr);
   const uint64_t span = ROUND_PG(addr + len) - page;
-  if (!span || span > 0x20000 ||
-      kernel_mprotect(pid, page, span,
-                      section_prot | PROT_WRITE) != 0)
+  if (!span || span > 0x20000) return -1;
+  const int protect_rc = kernel_mprotect(pid, page, span,
+                                         section_prot | PROT_WRITE);
+  if (protect_rc != 0) {
+    etaHEN_log("Executable cheat mprotect failed pid=%d addr=0x%llx rc=%d errno=%d",
+               pid, (unsigned long long)page, protect_rc, errno);
     return -1;
+  }
   const int rc = pt_copyin(pid, src, addr, len);
+  const int write_errno = errno;
   const int restore_rc = kernel_mprotect(pid, page, span, section_prot);
+  if (rc != 0 || restore_rc != 0)
+    etaHEN_log("Executable cheat VM write failed pid=%d addr=0x%llx pt=%d errno=%d restore=%d",
+               pid, (unsigned long long)addr, rc, write_errno, restore_rc);
   return rc == 0 && restore_rc == 0 ? 0 : -1;
 }
 
