@@ -122,11 +122,13 @@ struct GameCheat
     // The game title can hold non-ascii chars
     //
     std::string name;
+    std::string titleId;
     std::vector<std::string> authors;
     Cheats cheats;
     int masterCodeId;
     int cheatType;
     bool externalXmlLoaded = false;
+    uint64_t xmlGeneration = 0;
 };
 
 #define MODULE_INFO_NAME_LENGTH 128
@@ -171,6 +173,7 @@ extern "C"
 void* MakeInitialCheatCache(void*);
 namespace CheatManager
 {
+    void InvalidateExternalXmlCache();
     GameCheat* GetGameCheat(const std::string& name, const std::string& version);
     GameCheat* LoadCheat(CheatMetadata* meta, const std::string& version, CheatExtType type, GameCheat* cheat);
     bool ToggleCheat(int pid, const std::string& title_id, int cheat_index, std::string& cheat_name);

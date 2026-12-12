@@ -849,6 +849,7 @@ void handleIPC(struct clientArgs *client, std::string &inputStr,
       etaHEN_log("Could not update XML patch source %d", source);
       reply(sender_app, true);
     } else {
+      CheatManager::InvalidateExternalXmlCache();
       reply(sender_app, false);
     }
     break;

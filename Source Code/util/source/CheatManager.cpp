@@ -24,6 +24,8 @@ along with this program; see the file COPYING. If not, see
 
 CheatCache cache;
 static GameCheat *currentGameCheat = nullptr;
+static uint64_t xml_generation = 0;
+void CheatManager::InvalidateExternalXmlCache() { ++xml_generation; }
 struct CheatSubmission {
   uint64_t commit_time;
   int source;
@@ -298,7 +300,18 @@ static GameCheat *load_patch_xml(const std::string &path,
 
 static GameCheat *load_external_xml(const std::string &title,
                                     const std::string &version, GameCheat *game) {
-  if (game && game->externalXmlLoaded) return game;
+  if (game && game->externalXmlLoaded) {
+    if (game->xmlGeneration == xml_generation) return game;
+    if (std::any_of(game->cheats.begin(), game->cheats.end(),
+        [](const CheatInfo &c) {
+          return c.enabled && c.name.rfind("[XML] ", 0) == 0;
+        })) return game;
+    game->cheats.erase(std::remove_if(game->cheats.begin(), game->cheats.end(),
+        [](const CheatInfo &c) {
+          return c.name.rfind("[XML] ", 0) == 0;
+        }), game->cheats.end());
+    game->externalXmlLoaded = false;
+  }
   const char *paths[] = {
     "/data/etaHEN/patches/sources",
     "/data/etaHEN/patches/xml_prospero", "/data/etaHEN/patches/xml",
@@ -331,7 +344,8 @@ static GameCheat *load_external_xml(const std::string &title,
         game = load_patch_xml(path, title, version, game);
     }
   }
-  if (game) game->externalXmlLoaded = true;
+  if (game) { game->externalXmlLoaded = true;
+              game->xmlGeneration = xml_generation; }
   return game;
 }
 bool monitorGameRunning = false;
@@ -683,6 +697,7 @@ GameCheat *CheatManager::GetGameCheat(const std::string &name,
   cheat = load_external_xml(name, version, cheat);
 
   if (cheat) {
+    cheat->titleId = name;
     if (currentGameCheat != nullptr && currentGameCheat != cheat) {
       //
       // The game has changed, update the gameCheat attributes
@@ -883,6 +898,7 @@ static bool rel32_jump(uint64_t from, uint64_t to, ByteArray &out) {
 bool CheatManager::ToggleCheat(int pid, const std::string &title_id,
                                int cheat_index, std::string &cheat_name) {
   if (!currentGameCheat || pid <= 1 || cheat_index < 0 ||
+      currentGameCheat->titleId != title_id ||
       static_cast<size_t>(cheat_index) >= currentGameCheat->cheats.size()) {
     etaHEN_log("Rejected invalid cheat index %d for %s", cheat_index,
                title_id.c_str());
@@ -1238,7 +1254,8 @@ CheatManager::CheatManagerFormats::ParseJSONCheat(const std::string &filename,
   std::string process_target;
   std::string name;
 
-  if (cheat_json.contains("process") && cheat_json.contains("name")) {
+  if (cheat_json.contains("process") && cheat_json["process"].is_string() &&
+      cheat_json.contains("name") && cheat_json["name"].is_string()) {
     process_target = cheat_json["process"];
     name = cheat_json["name"];
   } else {
@@ -1254,20 +1271,20 @@ CheatManager::CheatManagerFormats::ParseJSONCheat(const std::string &filename,
     cheat->masterCodeId = -1;
   }
 
-  if (cheat_json.contains("mods")) {
+  if (cheat_json.contains("mods") && cheat_json["mods"].is_array()) {
     auto mods = cheat_json["mods"];
 
     for (auto &mod : mods) {
       if (mod.is_object()) {
         CheatInfo mod_info;
 
-        if (mod.contains("name")) {
+        if (mod.contains("name") && mod["name"].is_string()) {
           mod_info.name = mod["name"].get<std::string>();
         } else {
           continue;
         }
 
-        if (mod.contains("description")) {
+        if (mod.contains("description") && mod["description"].is_string()) {
           mod_info.description = mod["description"].get<std::string>();
         }
 
@@ -1277,7 +1294,7 @@ CheatManager::CheatManagerFormats::ParseJSONCheat(const std::string &filename,
         //
         // Parse memory patches
         //
-        if (mod.contains("memory")) {
+        if (mod.contains("memory") && mod["memory"].is_array()) {
           auto memory_json = mod["memory"];
 
           for (auto &memory : memory_json) {
@@ -1288,16 +1305,18 @@ CheatManager::CheatManagerFormats::ParseJSONCheat(const std::string &filename,
               std::string off;
               std::string section;
 
-              if (memory.contains("offset")) {
+              if (memory.contains("offset") && memory["offset"].is_string()) {
                 offset = memory["offset"];
               }
-              if (memory.contains("on")) {
+              if (memory.contains("on") && memory["on"].is_string()) {
                 on = memory["on"];
               }
-              if (memory.contains("off")) {
+              if (memory.contains("off") && memory["off"].is_string()) {
                 off = memory["off"];
               }
-              if (memory.contains("section")) {
+              if (memory.contains("section") &&
+                  (memory["section"].is_string() ||
+                   memory["section"].is_number_integer())) {
                 section = memory["section"].is_string()
                     ? memory["section"].get<std::string>()
                     : memory["section"].dump();
@@ -1315,10 +1334,12 @@ CheatManager::CheatManagerFormats::ParseJSONCheat(const std::string &filename,
                 }
 
                 if (section.size()) {
-                  int section_num = atoi(section.c_str());
-                  if (section_num < 0 || section_num >= MODULE_INFO_MAX_SECTIONS)
+                  char *end = nullptr;
+                  long section_num = strtol(section.c_str(), &end, 10);
+                  if (end == section.c_str() || *end || section_num < 0 ||
+                      section_num >= MODULE_INFO_MAX_SECTIONS)
                     continue;
-                  mem.section = section_num;
+                  mem.section = static_cast<int>(section_num);
                 }
                 mod_info.mods.push_back(mem);
               }
@@ -1333,7 +1354,7 @@ CheatManager::CheatManagerFormats::ParseJSONCheat(const std::string &filename,
   //
   // Parse authors
   //
-  if (cheat_json.contains("credits")) {
+  if (cheat_json.contains("credits") && cheat_json["credits"].is_array()) {
     auto authors = cheat_json["credits"];
 
     for (auto &author : authors) {
@@ -1537,10 +1558,12 @@ CheatManager::CheatManagerFormats::ParseXMLCheat(const std::string &xml,
           continue;
         }
         if (!section.empty()) {
-          int section_num = atoi(section.c_str());
-          if (section_num < 0 || section_num >= MODULE_INFO_MAX_SECTIONS)
+          char *end = nullptr;
+          long section_num = strtol(section.c_str(), &end, 10);
+          if (end == section.c_str() || *end || section_num < 0 ||
+              section_num >= MODULE_INFO_MAX_SECTIONS)
             continue;
-          mem.section = section_num;
+          mem.section = static_cast<int>(section_num);
         }
         std::transform(absolute.begin(), absolute.end(), absolute.begin(),
                        [](unsigned char c) { return std::tolower(c); });
