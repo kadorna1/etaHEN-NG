@@ -1,6 +1,6 @@
 # source=1
 # repository=GoldHEN/GoldHEN_Cheat_Repository
-# commit=a1c802fb278db5ca90749c64cc9801c6574f2c8d
+# commit=6005b77d4b064bce14f6599cdaacbaeb38c6bc36
 json/CUSA00002_01.00_goldhen.json	1771128114
 json/CUSA00004_01.07_2_goldhen.json	1771128091
 json/CUSA00004_01.07_goldhen.json	1771128114
@@ -340,6 +340,7 @@ json/CUSA03613_01.37_goldhen.json	1718201141
 json/CUSA03617_01.00_goldhen.json	1669947649
 json/CUSA03617_01.09_goldhen.json	1669947649
 json/CUSA03617_01.12_goldhen.json	1669947649
+json/CUSA03662_01.01_goldhen.json	1797484770
 json/CUSA03679_01.00_goldhen.json	1669947649
 json/CUSA03679_01.04_goldhen.json	1675972591
 json/CUSA03679_01.05_goldhen.json	1669947649
@@ -551,6 +552,7 @@ json/CUSA06052_01.03_goldhen.json	1676370912
 json/CUSA06124_01.00_goldhen.json	1669947649
 json/CUSA06164_01.04_goldhen.json	1771128114
 json/CUSA06166_01.04_goldhen.json	1669947649
+json/CUSA06210_01.05_goldhen.json	1797484709
 json/CUSA06212_01.01_goldhen.json	1771128114
 json/CUSA06213_01.02_goldhen.json	1738926368
 json/CUSA06291_01.02_goldhen.json	1684340560
@@ -996,6 +998,7 @@ json/CUSA13619_01.20_goldhen.json	1669947649
 json/CUSA13689_01.01_goldhen.json	1669947649
 json/CUSA13689_01.04_goldhen.json	1669947649
 json/CUSA13757_01.03_goldhen.json	1669947649
+json/CUSA13793_01.10_goldhen.json	1797484709
 json/CUSA13794_01.09_goldhen.json	1684082994
 json/CUSA13801_01.01_goldhen.json	1669947649
 json/CUSA13801_01.04_2_goldhen.json	1669947649
@@ -1286,6 +1289,7 @@ json/CUSA19120_01.00_goldhen.json	1771128114
 json/CUSA19177_01.13_goldhen.json	1681321652
 json/CUSA19210_01.26_goldhen.json	1684082994
 json/CUSA19351_01.05_goldhen.json	1669947649
+json/CUSA19351_01.09_goldhen.json	1797484709
 json/CUSA19361_01.04_goldhen.json	1669947649
 json/CUSA19412_01.05_goldhen.json	1736648823
 json/CUSA19500_01.03_LTCG-BioGame.elf_goldhen.json	1725610044
