@@ -1,19 +1,28 @@
-# Unreleased changes since 2.5D
+# 2.5E (E stands for Etahen-NG!)
 
-- kadorna1 switched the build to [kadorna1/kstuff-ng](https://github.com/kadorna1/kstuff-ng), pinned to [EchoStretch's v1.05 release](https://github.com/EchoStretch/kstuff-ng/releases/tag/v1.05) at `544e13614e605324f4614257b9e5a9959c9f79f1`. The build manifest records both the repository and commit.
-- kadorna1 separated core `READY` from `FPKG_READY`. The 13.60 cold boot confirmed that payload autoload waited for FPKG validation. The bootstrapper skips autoload on failure or timeout.
-- kadorna1 clarified the option that stops etaHEN Utility during Rest Mode. With this option off, the Toolbox and numeric FPS overlay returned after God of War resumed from USB storage in one [13.60 wake test](KSTUFF-NG-1.05-PORT.md#rest-mode-workaround-on-1360).
-- kadorna1: Removed unconditional process attachment from JSON, MC4, SHN, Trainer XML, and downloaded XML patch activation. The 13.60 log showed Terminator 2D stopped rendering even when a cheat was rejected before any write. Ordinary patches now use OnionHEN's credited DMAP process backend without ptrace; attachment is reserved for mapping an unreadable, explicitly zero-filled code cave. On 13.60, clean autoload and activation of Terminator 2D Infinite-Time and Inf Hp were confirmed; logs show verified DMAP writes without attachment, and the game remained responsive. The owner confirmed the other tested cheats and patches worked correctly.
-- kadorna1: Added a Toolbox shortcut to Sony's native Retail Debug Settings. An explicit native request bypasses the 11.00+ Toolbox route and model redirect; other Debug Settings navigation still opens etaHEN-NG Toolbox. Confirmed on firmware 13.60.
-- kadorna1: Audited JSON, MC4, SHN and Trainer XML parsing. Invalid or mismatched byte lines are skipped; an uninitialized JSON absolute-address flag and the Trainer `<Absolute>0</Absolute>` interpretation are fixed. Cheat writes now preflight module bases, addresses, original bytes, overlaps, and pattern matches. Writes are verified and rolled back on failure. An unreadable direct address cannot create a code cave. The 13.60 memory transport uses OnionHEN's credited DMAP process backend.
-- kadorna1: Added PS-Game-Patch, Itemzflow, and CheatRunner XML loading to the Cheats menu, with exact title/version filtering and typed values for bytes, integers, floating point, UTF-8/UTF-16LE, masks, and 32-bit relative-jump detours. Unsupported or malformed patch entries are rejected as a whole. Imported patches preserve their author in the menu metadata and can be toggled off using the original bytes captured on activation.
-- kadorna1: Added a five-source XML downloader for the Itemzflow/PS-Game-Patch collection, CheatRunner Patches, GoldHEN Patch Repository, SharpEmu PS5, and SharpEmu PS4. Each source is checked against its upstream commit, extracted to a private staging tree, and swapped into its own folder after successful extraction; hand-installed XML files are left untouched.
-- kadorna1: Indexed XML by its internal TitleID list so game-named patch files and multi-title files load without a slow full-directory scan during each Cheats menu request. A source update refreshes the index while preserving already active patch restore state. GitHub Actions host package refresh now uses Ubuntu's package source when a runner's unrelated third-party feed is unavailable.
-- kadorna1: Added [TeeKay87's HEN Cheats Collection](https://github.com/TeeKay87/HEN-Cheats-Collection) to the Toolbox cheats source selector. The downloader extracts its `cheats/{json,mc4,shn}` folders into etaHEN's existing layout, tracks revisions per source, and records a new revision only after a successful download and extraction.
-- kadorna1: Fixed large cheats cache updates by moving the JSON token pool from the utility thread stack to the heap, replacing repeated full-index scans with one in-memory filename lookup, refreshing indexes immediately after download, and preventing repeated fault logging. The Cheats menu now stops quickly if the utility is unresponsive, skips dependent requests after version lookup failure, and explains when no cheat matches the installed patch.
-- kadorna1: Added spfi970, Shambhala222, and Kylin Core as separately tracked Cheats Repo Sources. The importer reads spfi970's nested RAR5 MC4 trainers with the BSD-licensed libarchive port from PS5SX2, skips locked archives with a count, installs Shambhala222's MC4 files, and flattens Kylin's preferred JSON files. Source suffixes preserve files from other repositories. The source selector remains visible alongside loaded cheats; each menu lookup now has a 1.5-second utility timeout while downloads retain a separate worker-thread timeout.
-- kadorna1: Cheat cache rebuilds now choose the newest upstream file commit for duplicate game ID, patch version, and format across all six sources, with a deterministic source order for ties. Downloads pin the archive revision and verify its matching file-history manifest. A daily workflow refreshes those manifests; older source files remain available on disk but are no longer combined in the active cache.
-- kadorna1: Added verified caches for portable host build tools, PS5 Payload SDK v0.43, and SQLite. Cache keys track the runner image, package candidates, and pinned source checksums. A cold and a cache-hit GitHub Actions build both passed.
+## Changes since [etaHEN-NG 2.5D](https://github.com/kadorna1/etaHEN-NG/releases/tag/v2.5D)
+
+### Startup and Rest Mode
+
+- Updated the bundled kstuff-ng from v1.04 to [EchoStretch’s v1.05](https://github.com/EchoStretch/kstuff-ng/releases/tag/v1.05), using the same revision in [kadorna1’s fork](https://github.com/kadorna1/kstuff-ng/commit/544e13614e605324f4614257b9e5a9959c9f79f1).
+- Startup now waits for package validation before loading additional payloads. If validation fails or times out, etaHEN-NG skips autoload.
+- Clarified **Stop etaHEN Utility when entering Rest Mode**. With this option off, the Toolbox shortcut and numeric FPS overlay returned after sign-in during one short wake test with certain PS4 games on USB storage. An earlier overnight test with certain PS5 games and the option on lost both UI features. The overnight result with the option off remains unverified.
+
+### Toolbox, cheats and XML patches
+
+- Added a single **Retail Debug Settings** shortcut inside the Toolbox. The regular Settings entry still opens etaHEN-NG.
+- Expanded the cheat catalog to six sources. The four additions are TeeKay87, spfi970, Shambhala222 and Kylin Core. Download controls stay visible when cheats are available.
+- Cache rebuilds select the newest upstream file commit for each game ID, patch version and format. The download order no longer decides which duplicate appears. Large imports use less stack space, and individual menu lookups time out after 1.5 seconds.
+- Fixed a freeze when switching cheats on or off in certain PS5 games. Invalid entries are rejected, and failed changes are rolled back.
+- Added five XML patch collections covering Itemzflow, CheatRunner, GoldHEN and SharpEmu’s PS4 and PS5 catalogs. The menu matches patches by title ID and installed version, including files named after a game. Downloads preserve manually installed files and author credits.
+
+### Build and validation
+
+- GitHub Actions checks cached host tools, PS5 Payload SDK v0.43 and SQLite before reuse. Build metadata records the kstuff-ng repository and revision.
+- The separate service-ID repair utility used during storage testing is excluded from the release package.
+- Testing on firmware 13.60 covered earlier development builds. The 2.5E console test is pending.
+
+The etaHEN-NG changes are by **kadorna1**. Thanks to LightningMods and the etaHEN, kstuff-ng, OnionHEN, cheat and patch collection contributors. See the [third-party credits](https://github.com/kadorna1/etaHEN-NG/blob/main/THIRD_PARTY_NOTICES.md) for individual projects and owners.
 
 # etaHEN-NG 2.5D - Stable
 
