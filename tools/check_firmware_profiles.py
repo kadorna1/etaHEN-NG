@@ -53,6 +53,7 @@ def main() -> None:
     daemon_main = read(eta_root / "daemon/source/main.cpp")
     kstuff_offsets = read(kstuff_root / "src/core/offsets.c")
     kstuff_main = read(kstuff_root / "src/main.c")
+    kstuff_fpkg_manager = read(kstuff_root / "src/fpkg/fpkg_manager.c")
     kstuff_table = kstuff_root / "src/core/offsets/13_60.h"
 
     constants = {
@@ -137,6 +138,12 @@ def main() -> None:
         fail("kstuff status writer does not emit firmware, PID and a newline")
     if 'write_startup_status("READY"' not in kstuff_main:
         fail("kstuff does not emit a READY state")
+    if '"FPKG_READY"' not in kstuff_main or \
+            'etahen_report_fpkg_status(1)' not in kstuff_fpkg_manager or \
+            'etahen_report_fpkg_status(0)' not in kstuff_fpkg_manager:
+        fail("kstuff does not report initial FPKG validation")
+    if 'strcmp(state, "FPKG_READY") == 0' not in bootstrap:
+        fail("etaHEN does not parse kstuff FPKG readiness")
     send_kstuff = 'if (!send_embedded_elf_to_elfldr("kstuff-ng", kstuff_address, kstuff_size))'
     send_util = 'if (!send_embedded_elf_to_elfldr("etaHEN utility", util_start, util_size))'
     wait_util = 'pid = wait_for_process("etaHEN Utility")'
@@ -155,15 +162,21 @@ def main() -> None:
         fail("utility daemon does not name itself for first-hop process discovery")
     if 'sceKernelSetProcessName("etaHEN Daemon")' not in daemon_main:
         fail("main daemon does not name itself for first-hop process discovery")
-    if "if (!wait_for_embedded_kstuff(fw_code))" not in bootstrap:
-        fail("etaHEN does not fail closed when kstuff readiness fails")
+    if "if (!wait_for_embedded_kstuff(fw_code, false))" not in bootstrap:
+        fail("etaHEN does not fail closed when kstuff core readiness fails")
+    if "if (fw_code >= 0x0300 && !wait_for_embedded_kstuff(fw_code, true))" not in bootstrap:
+        fail("etaHEN autoload does not wait for kstuff FPKG readiness")
     if "if (unlink(ETAHEN_KSTUFF_STATUS_PATH) < 0 && errno != ENOENT)" not in bootstrap:
         fail("etaHEN does not fail closed when stale status cannot be removed")
     if 'mkdir("/data/etaHEN", 0777);' not in bootstrap:
         fail("bootstrapper does not create the status-file parent directory")
     if "htons(9021)" not in bootstrap or "INADDR_LOOPBACK" not in bootstrap:
         fail("etaHEN does not target the local first-hop elfldr listener")
-    readiness_wait = bootstrap.find("if (!wait_for_embedded_kstuff(fw_code))")
+    readiness_wait = bootstrap.find("if (!wait_for_embedded_kstuff(fw_code, false))")
+    fpkg_wait = bootstrap.find(
+        "if (fw_code >= 0x0300 && !wait_for_embedded_kstuff(fw_code, true))"
+    )
+    autoload_scan = bootstrap.find("char **plugin_paths = find_plugin_files()")
     send_pos = bootstrap.find(send_kstuff)
     send_util_pos = bootstrap.find(send_util)
     wait_util_pos = bootstrap.find(wait_util)
@@ -177,6 +190,8 @@ def main() -> None:
             daemon_start < 0 or send_daemon_pos < daemon_start or
             wait_daemon_pos < send_daemon_pos):
         fail("etaHEN services are launched before kstuff readiness is verified")
+    if fpkg_wait < wait_daemon_pos or autoload_scan < fpkg_wait:
+        fail("etaHEN autoload starts before kstuff FPKG readiness is verified")
     core_init = kstuff_main.find("int rv = core_main(")
     ready_write = kstuff_main.find('write_startup_status("READY"')
     core_error = kstuff_main.find('write_startup_status("ERROR_CORE_INITIALIZATION"')
@@ -187,7 +202,7 @@ def main() -> None:
         "Firmware profiles OK: "
         f"{len(reference)} etaHEN profiles match all five offset tables; "
         f"kstuff contains {len(kstuff_profiles)} dispatch cases; "
-        "13.60 and first-hop kstuff/service startup checks verified."
+        "13.60, first-hop startup, and FPKG-ready autoload checks verified."
     )
 
 

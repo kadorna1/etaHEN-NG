@@ -484,8 +484,10 @@ static pid_t wait_for_process(const char* process_name) {
     return -1;
 }
 
-static bool wait_for_embedded_kstuff(uint32_t expected_fw_code) {
-    constexpr int max_attempts = 300; // 30 seconds, polled every 100 ms
+static bool wait_for_embedded_kstuff(uint32_t expected_fw_code,
+                                      bool require_fpkg_ready) {
+    const int max_attempts = require_fpkg_ready ? 900 : 300;
+    // Core startup: 30 seconds. Asynchronous FPKG installation: 90 seconds.
     for (int attempt = 0; attempt < max_attempts; ++attempt) {
         char status[128] = {};
         int fd = open(ETAHEN_KSTUFF_STATUS_PATH, O_RDONLY);
@@ -502,7 +504,9 @@ static bool wait_for_embedded_kstuff(uint32_t expected_fw_code) {
                     if (sscanf(status, "%31s %x %ld", state,
                                &loaded_fw_code, &status_pid) == 3 &&
                         status_pid > 1) {
-                        if (strncmp(state, "ERROR_", 6) == 0) {
+                        const bool fpkg_error = strcmp(state, "ERROR_FPKG_INITIALIZATION") == 0;
+                        if (strncmp(state, "ERROR_", 6) == 0 &&
+                            (!fpkg_error || require_fpkg_ready)) {
                             notify("Bundled kstuff-ng initialization failed: %s", status);
                             return false;
                         }
@@ -511,13 +515,16 @@ static bool wait_for_embedded_kstuff(uint32_t expected_fw_code) {
                                    expected_fw_code, loaded_fw_code);
                             return false;
                         }
-                        if (strcmp(state, "READY") == 0) {
+                        const bool core_ready = strcmp(state, "READY") == 0 ||
+                                                strcmp(state, "FPKG_READY") == 0 || fpkg_error;
+                        if (core_ready &&
+                            (!require_fpkg_ready || strcmp(state, "FPKG_READY") == 0)) {
                             if (kill((pid_t)status_pid, 0) == 0 &&
                                 kstuff_mprotect_available())
                                 return true;
-                            klog_puts("kstuff-ng READY status seen; waiting for live process and mprotect capability.");
+                            klog_puts("kstuff-ng status seen; waiting for live process and mprotect capability.");
                         }
-                        // STARTING is expected. Unknown states remain pending.
+                        // STARTING and core READY before FPKG_READY are expected.
                     }
                     // A record without a valid process ID is ignored.
                 }
@@ -527,7 +534,8 @@ static bool wait_for_embedded_kstuff(uint32_t expected_fw_code) {
         usleep(100000);
     }
 
-    notify("Timed out waiting for bundled kstuff-ng initialization.");
+    notify("Timed out waiting for bundled kstuff-ng %s.",
+           require_fpkg_ready ? "FPKG readiness" : "core initialization");
     return false;
 } 
  bool if_exists(const char *path) {
@@ -1332,7 +1340,7 @@ int main(void) {
           return -1;
       }
 
-      if (!wait_for_embedded_kstuff(fw_code)) {
+      if (!wait_for_embedded_kstuff(fw_code, false)) {
           klog_puts("kstuff-ng did not reach READY; etaHEN services will not be started.");
           return -1;
       }
@@ -1400,11 +1408,11 @@ int main(void) {
     notify("etaHEN Toolbox startup did not finish; skipping payload autoload.");
     return -2;
   }
-  if (fw_code >= 0x0300 && !wait_for_embedded_kstuff(fw_code)) {
-    klog_puts("kstuff-ng is no longer ready; skipping payload autoload.");
+  if (fw_code >= 0x0300 && !wait_for_embedded_kstuff(fw_code, true)) {
+    klog_puts("kstuff-ng FPKG installation is not ready; skipping payload autoload.");
     return -2;
   }
-  klog_puts("Toolbox startup complete; starting payload autoload after kstuff readiness check.");
+  klog_puts("Toolbox startup complete; starting payload autoload after kstuff FPKG readiness check.");
 
   // return 0;
 
