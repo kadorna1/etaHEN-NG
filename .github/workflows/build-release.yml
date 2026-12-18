@@ -27,11 +27,11 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
-      - name: Check out upstream kstuff-ng v1.04
+      - name: Check out upstream kstuff-ng v1.05
         uses: actions/checkout@v4
         with:
           repository: EchoStretch/kstuff-ng
-          ref: 81264f45cf0fe1cb920710e143f39dd968db46ea
+          ref: 544e13614e605324f4614257b9e5a9959c9f79f1
           path: kstuff-ng
           persist-credentials: false
           submodules: recursive
@@ -157,7 +157,7 @@ jobs:
 
       - name: Verify kstuff-ng source and modules
         run: |
-          test "$(git -C kstuff-ng rev-parse HEAD)" = "81264f45cf0fe1cb920710e143f39dd968db46ea"
+          test "$(git -C kstuff-ng rev-parse HEAD)" = "544e13614e605324f4614257b9e5a9959c9f79f1"
           python3 tools/patch_kstuff_ng.py
           grep -q 'write_startup_status("READY"' kstuff-ng/src/main.c
           grep -q 'state, fw_code, (long)getpid()' kstuff-ng/src/main.c
@@ -258,7 +258,7 @@ jobs:
           etaHEN-NG $ETAHEN_NG_VERSION
           Build ref: $GITHUB_REF_NAME
           etaHEN-NG source commit: $GITHUB_SHA
-          kstuff-ng source: 81264f45cf0fe1cb920710e143f39dd968db46ea (EchoStretch upstream v1.04; etaHEN readiness and firmware security-flag patches)
+          kstuff-ng source: 544e13614e605324f4614257b9e5a9959c9f79f1 (EchoStretch upstream v1.05; etaHEN readiness and firmware security-flag patches)
           PS5 Payload SDK: v0.43
           Primary payload: etaHEN.elf (unpacker entrypoint embedding the compressed bootstrapper)
           Startup: exact firmware gate; embedded kstuff-ng and etaHEN services sent through first-hop elfldr:9021; live-PID READY plus mprotect capability check
