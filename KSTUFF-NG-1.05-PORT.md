@@ -15,4 +15,4 @@
 
 ## Next isolation step
 
-Disable v1.05 autoload, leave the external drive disconnected, and inspect a read-only copy of the console's installed-title database for malformed entries before further game or Rest Mode tests. Do not rebuild or edit the console database during diagnosis.
+Keep the external USB drive connected throughout diagnosis and validation: installed games on every storage device must work. Disable the unvalidated v1.05 autoload, inspect read-only copies of the installed-title databases and relevant USB title metadata, then capture a clean boot and storage scan with the drive attached. Compare the title records around the repeated `SceAppInstallerJobQueue` exception against valid records before changing any code or console data. Do not rebuild or edit the console databases during diagnosis.
