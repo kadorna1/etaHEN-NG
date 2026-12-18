@@ -2,18 +2,20 @@
 
 ## Current build baseline
 
-This working port builds the primary PS5 payload, `etaHEN-NG.elf`, through the
-unpacker target and bundles upstream kstuff-ng v1.05 from:
+The unpacker target builds `etaHEN-NG.elf`. CI fetches EchoStretch's kstuff-ng
+v1.05 from the project fork.
 
-- Repository: https://github.com/EchoStretch/kstuff-ng
+- Repository: https://github.com/kadorna1/kstuff-ng
 - Pinned commit: `544e13614e605324f4614257b9e5a9959c9f79f1`
 - PS5 Payload SDK: v0.43 (SHA-256 verified)
 
-The 2.5D release remains the stable v1.04 baseline. This v1.05 development
-build requires new console testing. The project owner confirmed startup, the Toolbox, both FPS styles,
-overlay transparency, sensor toggles, game launch, Rest Mode, and the Settings
-row on firmware 13.60. The workflow applies
-`tools/patch_kstuff_ng.py` to the clean upstream checkout to add etaHEN's
+The workflow uses `KSTUFF_NG_REPOSITORY` and `KSTUFF_NG_REVISION` for checkout
+and build metadata. Moving the fork's main branch does not change the pinned
+input. The stable 2.5D release uses v1.04. See the [13.60 console results](KSTUFF-NG-1.05-PORT.md)
+for the v1.05 development build and its open Rest Mode issue.
+
+The workflow applies
+`tools/patch_kstuff_ng.py` to the clean checkout to add etaHEN's
 core and FPKG readiness protocol and firmware-specific security-flag copy path,
 then runs firmware consistency checks before compiling.
 
