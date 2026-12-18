@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Add etaHEN's PID-bound readiness handshake to upstream kstuff-ng."""
+"""Add etaHEN's PID-bound core and FPKG readiness handshake to kstuff-ng."""
 
 from __future__ import annotations
 
@@ -17,6 +17,8 @@ INCLUDES = '''#include <fcntl.h>
 '''
 
 HELPER = f'''#define ETAHEN_KSTUFF_STATUS_PATH "{STATUS_PATH}"
+
+static uint32_t etahen_fw_code;
 
 static void write_startup_status(const char *state, uint32_t fw_code)
 {{
@@ -39,6 +41,13 @@ static void write_startup_status(const char *state, uint32_t fw_code)
     if(written != length)
         klog_printf("kstuff-ng: incomplete startup status write\\n");
 }}
+
+void etahen_report_fpkg_status(int success)
+{{
+    const char *state = success ? "FPKG_READY" : "ERROR_FPKG_INITIALIZATION";
+    write_startup_status(state, etahen_fw_code);
+    klog_printf("kstuff-ng: etaHEN startup status %s\\n", state);
+}}
 '''
 
 
@@ -52,6 +61,8 @@ def replace_once(source: str, old: str, new: str, label: str) -> str:
 def patch_readiness_handshake() -> None:
     source = MAIN.read_text(encoding="utf-8")
     if 'write_startup_status("READY"' in source:
+        if 'etahen_report_fpkg_status' not in source:
+            raise SystemExit("old etaHEN readiness patch present; use a clean upstream checkout")
         print("etaHEN readiness handshake already present")
         return
 
@@ -72,6 +83,7 @@ def patch_readiness_handshake() -> None:
         '    sceKernelSetProcessName("kstuff.elf");\n',
         '    sceKernelSetProcessName("kstuff.elf");\n'
         '    uint32_t fw_code = r0gdb_get_fw_version() >> 16;\n'
+        '    etahen_fw_code = fw_code;\n'
         '    write_startup_status("STARTING", fw_code);\n',
         "main entry",
     )
@@ -117,13 +129,21 @@ def patch_readiness_handshake() -> None:
     )
     source = replace_once(
         source,
+        '    if(fpkg_monitor_rv)\n',
+        '    if(!fpkg_supported)\n'
+        '        etahen_report_fpkg_status(1);\n\n'
+        '    if(fpkg_monitor_rv)\n',
+        "FPKG-unsupported readiness point",
+    )
+    source = replace_once(
+        source,
         '    if(args->payloadout && *args->payloadout == 0)\n',
         '    write_startup_status("READY", fw_code);\n\n'
         '    if(args->payloadout && *args->payloadout == 0)\n',
         "ready publication point",
     )
     MAIN.write_text(source, encoding="utf-8")
-    print("Applied etaHEN PID-bound readiness handshake to upstream kstuff-ng")
+    print("Applied etaHEN core and FPKG readiness handshake to upstream kstuff-ng")
 
 
 def patch_makefile() -> None:
@@ -228,10 +248,62 @@ static int kstuff_set_secflags(uint32_t flags)
     path.write_text(source, encoding="utf-8")
 
 
+def patch_fpkg_ready_signal() -> None:
+    path = ROOT / "kstuff-ng" / "src" / "fpkg" / "fpkg_manager.c"
+    source = path.read_text(encoding="utf-8")
+    if "etahen_report_fpkg_status" in source:
+        print("etaHEN FPKG readiness signal already present")
+        return
+    source = replace_once(
+        source,
+        '#include "../../include/fpkg-firmware-profile.h"\n',
+        '#include "../../include/fpkg-firmware-profile.h"\n\n'
+        'extern void etahen_report_fpkg_status(int success);\n'
+        'static int etahen_initial_fpkg_reported;\n',
+        "FPKG readiness declaration",
+    )
+    source = replace_once(
+        source,
+        '                    complete_resume_gate_request(monitor, 1);\n'
+        '                }\n'
+        '                else if(result < 0)\n',
+        '                    complete_resume_gate_request(monitor, 1);\n'
+        '                    if(!etahen_initial_fpkg_reported)\n'
+        '                    {\n'
+        '                        etahen_initial_fpkg_reported = 1;\n'
+        '                        etahen_report_fpkg_status(1);\n'
+        '                    }\n'
+        '                }\n'
+        '                else if(result < 0)\n',
+        "initial FPKG success",
+    )
+    source = replace_once(
+        source,
+        '                    complete_resume_gate_request(monitor, 0);\n'
+        '                }\n'
+        '            }\n'
+        '        }\n'
+        '        usleep(POWER_POLL_INTERVAL_US);\n',
+        '                    complete_resume_gate_request(monitor, 0);\n'
+        '                    if(!etahen_initial_fpkg_reported)\n'
+        '                    {\n'
+        '                        etahen_initial_fpkg_reported = 1;\n'
+        '                        etahen_report_fpkg_status(0);\n'
+        '                    }\n'
+        '                }\n'
+        '            }\n'
+        '        }\n'
+        '        usleep(POWER_POLL_INTERVAL_US);\n',
+        "initial FPKG failure",
+    )
+    path.write_text(source, encoding="utf-8")
+
+
 def main() -> None:
     patch_readiness_handshake()
     patch_makefile()
     patch_security_flag_helpers()
+    patch_fpkg_ready_signal()
 
 
 if __name__ == "__main__":

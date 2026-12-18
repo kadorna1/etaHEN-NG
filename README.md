@@ -14,7 +14,8 @@ etaHEN-NG is a community fork of the [etaHEN/etaHEN](https://github.com/etaHEN/e
 - XML patches now appear in the Cheats menu when their title ID and installed game version match. The parser accepts etaHEN Trainer XML plus PS-Game-Patch, Itemzflow, and CheatRunner `Patch/Metadata/PatchList/Line` XML. Supported values include byte strings, 16/32/64-bit integers, 32/64-bit floats, UTF-8 and UTF-16LE, and pattern based `mask` and `mask_jump32` lines. An unknown or malformed line rejects its whole patch entry. Files in the conventional etaHEN, `/data/user/patches`, CheatRunner, and GoldHEN folders are discovered without moving them.
 - The Cheats menu has a separate XML Patch Source selector with five collections: [Itemzflow's PS-Game-Patch source](https://github.com/illusionyy/PS-Game-Patch), [CheatRunner Patches](https://github.com/Vivian1987/CheatRunner_Patches), [GoldHEN Patch Repository](https://github.com/Encapsulate/GoldHEN_Patch_Repository), [SharpEmu PS5 patches](https://github.com/sharpemu/ps5patches), and [SharpEmu PS4 patches](https://github.com/sharpemu/ps4patches). Each source is pinned to the upstream commit when downloaded, stored separately under `/data/etaHEN/patches/sources`, and replaced only after its archive has been extracted.
 - XML discovery indexes each file's internal title IDs at utility startup and after a download, including files named after a game rather than its title ID. Newly downloaded patches appear when the Cheats menu is reopened; an active patch keeps its captured restore bytes until it is disabled.
-- Cheat activation now checks every target address and original byte sequence before writing, verifies writes, and rolls back a failed multi-line activation. Unreadable ordinary cheat addresses no longer trigger a code-cave mapping. This addresses the freeze observed with Terminator 2D: No Fate on firmware 13.60; console validation of the new build is pending.
+- Cheat activation checks every target address and original byte sequence before writing, verifies writes, and rolls back a failed multi-line activation. Ordinary JSON, MC4, SHN, and XML toggles use the DMAP backend without routine ptrace attachment. On firmware 13.60, Terminator 2D Infinite-Time and Inf Hp activated with verified writes while the game stayed responsive; the owner confirmed the other tested cheats and patches worked correctly.
+- The development build embeds EchoStretch's kstuff-ng v1.05 from [kadorna1/kstuff-ng](https://github.com/kadorna1/kstuff-ng). On firmware 13.60 the Toolbox started after core readiness and payload autoload waited for FPKG validation. See the [v1.05 port and test notes](KSTUFF-NG-1.05-PORT.md) for the Rest Mode issue.
 - Added [TeeKay87's HEN Cheats Collection](https://github.com/TeeKay87/HEN-Cheats-Collection) as a third Cheats Repo Source option. Its PS4 and PS5 JSON, MC4, and SHN files install into etaHEN's existing cheats folders. Each source has separate update tracking, and a failed download can be retried.
 - Fixed the cheats cache rebuild after downloading a large collection: cache lookup now reads each index once, JSON parsing keeps its token pool off the utility thread stack, and downloads refresh the index before reporting success. The Cheats menu bounds its wait if the utility stops responding and shows a clear status when no cheat matches the installed patch. Cheat files still require an exact title and patch version match.
 - Added [spfi970's PS5 MC4 trainers](https://github.com/spfi970/PS5_etaHEN_Cheat_Repository), [Shambhala222's PS5 MC4 trainers](https://github.com/Shambhala222/PS5_Cheats), and [Kylin Core's PS4/PS5 catalog](https://github.com/kylin-core/kylin-core-cheats) to the Cheats Repo Source selector. spfi970's RAR archives are unpacked with a vendored PS5 libarchive reader; password-protected archives are reported and skipped. Kylin's preferred JSON files are flattened from its `titles/` tree. Source suffixes keep these files alongside cheats from other repositories, and each source has separate update tracking.
@@ -44,7 +45,7 @@ See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the complete change list against th
 ## Features
 
 - `★ etaHEN-NG Toolbox` in Settings, with a Home screen shortcut on supported firmware.
-- Embedded kstuff-ng v1.04 startup through the first-hop ELF loader, with readiness and firmware checks.
+- Embedded kstuff-ng v1.05 startup through the first-hop ELF loader, with readiness and firmware checks in development builds. The stable 2.5D release embeds v1.04.
 - Firmware-profiled ShellUI paths and compatibility checks; the current source-backed etaHEN userland profile set ends at firmware 13.60.
 - Game Overlay Menu with Off, etaHEN, and OnionHEN FPS styles; five placement choices including Top Center.
 - CPU and GPU usage, independently selectable CPU and GPU temperatures, optional fan duty, RAM, IP, and FPS readings.
@@ -68,7 +69,13 @@ Do not preload another kstuff payload. etaHEN-NG checks for an already-active ks
 
 Read [BUILDING-NG.md](BUILDING-NG.md) for the pinned toolchain, source revisions, firmware checks, and startup flow. The GitHub Actions workflow builds the ELF and bootstrapper, verifies checksums, and publishes a stable release when a `v*` tag is pushed.
 
-The current build uses PS5 Payload SDK v0.43 and kstuff-ng v1.04 at commit `81264f45cf0fe1cb920710e143f39dd968db46ea`. The build downloads and checksum-verifies PS5Debug-NG and ps5-app-dumper payloads before embedding them.
+The current development build uses PS5 Payload SDK v0.43 and [kstuff-ng v1.05 at commit `544e136`](https://github.com/kadorna1/kstuff-ng/commit/544e13614e605324f4614257b9e5a9959c9f79f1). The build downloads and checksum-verifies PS5Debug-NG and ps5-app-dumper payloads before embedding them.
+
+## Rest Mode on firmware 13.60
+
+If the game resumes but the Toolbox and FPS overlay disappear, open **★ Rest Mode Options** while the Toolbox is available. Try turning off **Stop etaHEN Utility when entering Rest Mode**. Older builds call this **Automatically kill the etaHEN services daemon when entering rest mode**. Both labels refer to `Util_rest_kill`.
+
+With this option off, the Utility received the standby notification. In one firmware 13.60 test, God of War resumed from USB storage before the Toolbox and FPS overlay returned. Give the UI time to finish starting after sign-in. A fresh boot also restored both features in an earlier test.
 
 ## Game overlay settings
 

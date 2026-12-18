@@ -2,19 +2,21 @@
 
 ## Current build baseline
 
-This working port builds the primary PS5 payload, `etaHEN-NG.elf`, through the
-unpacker target and bundles upstream kstuff-ng v1.04 from:
+The unpacker target builds `etaHEN-NG.elf`. CI fetches EchoStretch's kstuff-ng
+v1.05 from the project fork.
 
-- Repository: https://github.com/EchoStretch/kstuff-ng
-- Pinned commit: `81264f45cf0fe1cb920710e143f39dd968db46ea`
+- Repository: https://github.com/kadorna1/kstuff-ng
+- Pinned commit: `544e13614e605324f4614257b9e5a9959c9f79f1`
 - PS5 Payload SDK: v0.43 (SHA-256 verified)
 
-The 2.5D release is published as stable after its tagged GitHub Actions build
-passes. The project owner confirmed startup, the Toolbox, both FPS styles,
-overlay transparency, sensor toggles, game launch, Rest Mode, and the Settings
-row on firmware 13.60. The workflow applies
-`tools/patch_kstuff_ng.py` to the clean upstream checkout to add etaHEN's
-startup readiness protocol and firmware-specific security-flag copy path,
+The workflow uses `KSTUFF_NG_REPOSITORY` and `KSTUFF_NG_REVISION` for checkout
+and build metadata. Moving the fork's main branch does not change the pinned
+input. The stable 2.5D release uses v1.04. See the [13.60 console results](KSTUFF-NG-1.05-PORT.md)
+for the v1.05 development build and its open Rest Mode issue.
+
+The workflow applies
+`tools/patch_kstuff_ng.py` to the clean checkout to add etaHEN's
+core and FPKG readiness protocol and firmware-specific security-flag copy path,
 then runs firmware consistency checks before compiling.
 
 The workflow uses the base runner's compiler, linker, and common utilities. It
@@ -77,7 +79,7 @@ Before loading, the bootstrapper removes the old status file. It accepts a new
 `READY` record only when its PID is still live, the firmware code matches
 etaHEN's detection, and OnionHEN's `mprotect` capability probe succeeds. Old
 status records cannot satisfy the handshake. The bootstrapper waits up to 30
-seconds; an explicit error, firmware mismatch, failed capability probe,
+seconds for core readiness; an explicit core error, firmware mismatch, failed capability probe,
 status-file failure or timeout stops startup before the utility and main
 etaHEN services are launched.
 
@@ -92,8 +94,13 @@ for the daemon's restart path.
 For startup autoload, the main daemon signals
 `/system_tmp/etahen_autoload_ready` after its Toolbox startup attempt has
 finished. The bootstrapper clears any stale marker before launching the
-daemon, then waits up to 60 seconds for this signal. It rechecks kstuff-ng
-readiness before scanning marked `.auto_start` payloads. On kstuff-ng firmware,
+daemon, then waits up to 60 seconds for this signal. On firmware with FPKG
+support, kstuff-ng's power monitor publishes `FPKG_READY` only after its
+initial FPKG patch and worker validation complete, or
+`ERROR_FPKG_INITIALIZATION` on failure. The bootstrapper waits up to 90
+seconds for `FPKG_READY` and rechecks the live PID and capability before
+scanning marked `.auto_start` payloads. On firmware without FPKG support,
+kstuff-ng publishes `FPKG_READY` after its other startup work. On kstuff-ng firmware,
 autoloaded ELFs and wrapped `.plugin` payloads are sent through the same
 first-hop loader as the bundled services. A missing signal, stopped daemon, or
 failed kstuff recheck skips autoload.
@@ -148,7 +155,8 @@ checks that:
 2. The bootstrapper allowlist matches those five functions exactly.
 3. kstuff-ng has a dispatcher entry and table file for every etaHEN profile,
    including 13.60.
-4. etaHEN and kstuff use the same readiness-status path.
+4. etaHEN and kstuff use the same readiness-status path, and autoload waits for
+   the FPKG validation result.
 5. The status writer emits a newline-terminated firmware/PID record and the
    bootstrapper validates the child PID before accepting READY.
 6. kstuff, Utility, and the main daemon all launch through the first-hop
