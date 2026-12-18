@@ -961,13 +961,11 @@ bool CheatManager::ToggleCheat(int pid, const std::string &title_id,
              (unsigned long long)target_mod->sections[0].vaddr,
              target_mod->sections[0].size);
 
-  if (pt_attach_proc(pid) < 0) {
-    etaHEN_log("Cannot attach to cheat target pid %d", pid);
-    free(target_mod);
-    return false;
-  }
-
+  // JSON, MC4, SHN and XML entries all pass through this path. Attaching a
+  // running 13.60 game can leave it stopped even when preflight rejects the
+  // line, so only attach if an unreadable zero-filled cave must be mapped.
   bool ok = true;
+  bool attached = false;
   const bool enabling = !cheat.enabled;
   Mods resolved = enabling ? cheat.mods : cheat.appliedMods;
   if (resolved.empty()) {
@@ -1148,6 +1146,9 @@ bool CheatManager::ToggleCheat(int pid, const std::string &title_id,
       ok = false;
       break;
     }
+    etaHEN_log("Cheat %s addr=0x%llx backend=%s attached=%d",
+               cheat.name.c_str(), (unsigned long long)addr,
+               fw < 0x840 ? "mdbg" : "DMAP", attached);
     plan.push_back(std::move(item));
   }
 
@@ -1156,6 +1157,14 @@ bool CheatManager::ToggleCheat(int pid, const std::string &title_id,
   std::vector<std::pair<uint64_t, size_t>> created_caves;
   for (PlannedWrite &item : plan) {
     if (!ok || !item.needs_cave) break;
+    if (!attached) {
+      if (pt_attach_proc(pid) < 0) {
+        etaHEN_log("Cannot attach to map code cave in pid %d", pid);
+        ok = false;
+        break;
+      }
+      attached = true;
+    }
     const uint64_t end = item.addr + item.mod->On.size();
     if (end > std::numeric_limits<uint64_t>::max() - (PS5_PAGE_SIZE - 1)) {
       ok = false; break;
@@ -1224,10 +1233,12 @@ bool CheatManager::ToggleCheat(int pid, const std::string &title_id,
       (void)pt_munmap(pid, it->first, it->second);
   }
 
-  const int detach_rc = pt_detach_proc(pid, 0);
-  if (detach_rc != 0) {
-    etaHEN_log("Cheat target detach failed pid=%d errno=%d", pid, errno);
-    ok = false;
+  if (attached) {
+    const int detach_rc = pt_detach_proc(pid, 0);
+    if (detach_rc != 0) {
+      etaHEN_log("Cheat target detach failed pid=%d errno=%d", pid, errno);
+      ok = false;
+    }
   }
   if (ok) {
     cheat.enabled = enabling;
