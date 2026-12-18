@@ -25,8 +25,10 @@ The cold boot of etaHEN-NG `6c00a7c` passed the worker check (74/74) and logged 
 
 The Toolbox shortcut and FPS overlay were missing after wake. A subsequent fresh boot restored both. God of War showed numeric FPS readings between 53.7 and 59.6 in the captured samples.
 
-### Rest Mode workaround under test
+### Rest Mode workaround on 13.60
 
 The affected session had `Util_rest_kill=1`. ShellUI stopped the Utility instead of notifying it about standby. The daemon restarted the Utility during suspend, before ShellUI restarted. On wake the Utility logged a network change. No Toolbox startup appeared in the wake log.
 
-For the next comparison, leave the USB drive attached and turn off **Stop etaHEN Utility when entering Rest Mode**. Keep the same delay, game and overlay settings. Check the Toolbox shortcut, menu, numeric FPS and game responsiveness after two sleep and wake cycles. The effectiveness of this setting is still unverified.
+On the same test build, the owner turned off **Stop etaHEN Utility when entering Rest Mode** (`Util_rest_kill=0`) and kept the ten-second delay. The Utility received the standby notification and stayed running. God of War resumed from USB storage with `SCE_OK`. After sign-in the Toolbox reported ready once, the launcher icon returned, and the overlay recorded 59.6, 59.0 and 59.7 FPS. The owner confirmed both features returned after a delay.
+
+This result covers one short Rest Mode cycle with God of War. The earlier failure followed a long sleep with Vampire Survivors. The capture reconnected during sign-in, so it cannot establish total wake time. The one-second Toolbox readiness message measures only its final startup check.

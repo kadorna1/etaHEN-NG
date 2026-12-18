@@ -75,7 +75,7 @@ The current development build uses PS5 Payload SDK v0.43 and [kstuff-ng v1.05 at
 
 If the game resumes but the Toolbox and FPS overlay disappear, open **★ Rest Mode Options** while the Toolbox is available. Try turning off **Stop etaHEN Utility when entering Rest Mode**. Older builds call this **Automatically kill the etaHEN services daemon when entering rest mode**. Both labels refer to `Util_rest_kill`.
 
-This is a workaround to test. The affected console stopped the Utility before it could receive the standby notification. A fresh boot restored the menu and FPS display in testing.
+With this option off, the Utility received the standby notification. In one firmware 13.60 test, God of War resumed from USB storage before the Toolbox and FPS overlay returned. Give the UI time to finish starting after sign-in. A fresh boot also restored both features in an earlier test.
 
 ## Game overlay settings
 
