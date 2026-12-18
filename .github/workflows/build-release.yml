@@ -155,6 +155,21 @@ jobs:
           cp "$sqlite_src/sqlite3.h" "$PS5_PAYLOAD_SDK/target/include/sqlite3.h"
           (cd "$PS5_PAYLOAD_SDK" && sha256sum bin/prospero-clang toolchain/prospero.mk target/user/homebrew/lib/libsqlite3.a target/include/sqlite3.h > "$RUNNER_TEMP/ps5-deps-cache/manifest.sha256")
 
+      - name: Build guarded service-ID repair test utility
+        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+        run: |
+          make -C tools/service_id_repair PS5_PAYLOAD_SDK="$PS5_PAYLOAD_SDK"
+          test -s tools/service_id_repair/service-id-repair.elf
+          readelf -h tools/service_id_repair/service-id-repair.elf | grep -q 'ELF64'
+
+      - name: Upload service-ID repair test utility
+        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: service-id-repair-test
+          path: tools/service_id_repair/service-id-repair.elf
+          if-no-files-found: error
+
       - name: Verify kstuff-ng source and modules
         run: |
           test "$(git -C kstuff-ng rev-parse HEAD)" = "544e13614e605324f4614257b9e5a9959c9f79f1"
