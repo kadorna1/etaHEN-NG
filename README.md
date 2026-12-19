@@ -1,4 +1,4 @@
-# etaHEN-NG 2.5D
+# etaHEN-NG 2.5E (E stands for Etahen-NG!)
 
 [If you like my work PLEASE donate!](https://paypal.me/imsobrokeitsnotevenf)
 
@@ -6,22 +6,22 @@
 
 etaHEN-NG is a community fork of the [etaHEN/etaHEN](https://github.com/etaHEN/etaHEN) all-in-one homebrew enabler for jailbroken PlayStation 5 consoles. This repository is owned by `kadorna1`; GitHub records `etaHEN/etaHEN` as its parent project. It keeps etaHEN features and credits while maintaining a firmware-aware ShellUI port and integrating upstream kstuff-ng.
 
-**Current release: etaHEN-NG 2.5D (stable)**
+**2.5E is awaiting console testing.** [2.5D](https://github.com/kadorna1/etaHEN-NG/releases/tag/v2.5D) remains the latest published stable release.
 
-## Development changes since 2.5D
+## 2.5E changes since 2.5D
 
 - Added a Toolbox Settings entry for Sony's native Retail Debug Settings. The explicit request bypasses the firmware 11.00+ Toolbox redirect; the normal Settings row continues to open the Toolbox. Confirmed on firmware 13.60.
 - XML patches now appear in the Cheats menu when their title ID and installed game version match. The parser accepts etaHEN Trainer XML plus PS-Game-Patch, Itemzflow, and CheatRunner `Patch/Metadata/PatchList/Line` XML. Supported values include byte strings, 16/32/64-bit integers, 32/64-bit floats, UTF-8 and UTF-16LE, and pattern based `mask` and `mask_jump32` lines. An unknown or malformed line rejects its whole patch entry. Files in the conventional etaHEN, `/data/user/patches`, CheatRunner, and GoldHEN folders are discovered without moving them.
 - The Cheats menu has a separate XML Patch Source selector with five collections: [Itemzflow's PS-Game-Patch source](https://github.com/illusionyy/PS-Game-Patch), [CheatRunner Patches](https://github.com/Vivian1987/CheatRunner_Patches), [GoldHEN Patch Repository](https://github.com/Encapsulate/GoldHEN_Patch_Repository), [SharpEmu PS5 patches](https://github.com/sharpemu/ps5patches), and [SharpEmu PS4 patches](https://github.com/sharpemu/ps4patches). Each source is pinned to the upstream commit when downloaded, stored separately under `/data/etaHEN/patches/sources`, and replaced only after its archive has been extracted.
 - XML discovery indexes each file's internal title IDs at utility startup and after a download, including files named after a game rather than its title ID. Newly downloaded patches appear when the Cheats menu is reopened; an active patch keeps its captured restore bytes until it is disabled.
-- Cheat activation checks every target address and original byte sequence before writing, verifies writes, and rolls back a failed multi-line activation. Ordinary JSON, MC4, SHN, and XML toggles use the DMAP backend without routine ptrace attachment. On firmware 13.60, Terminator 2D Infinite-Time and Inf Hp activated with verified writes while the game stayed responsive; the owner confirmed the other tested cheats and patches worked correctly.
+- Fixed a freeze when enabling cheats in certain PS5 games. On firmware 13.60, the owner confirmed that the game remained responsive when toggling the tested cheats. Activation checks the original data and rolls back failed changes.
 - The development build embeds EchoStretch's kstuff-ng v1.05 from [kadorna1/kstuff-ng](https://github.com/kadorna1/kstuff-ng). On firmware 13.60 the Toolbox started after core readiness and payload autoload waited for FPKG validation. See the [v1.05 port and test notes](KSTUFF-NG-1.05-PORT.md) for the Rest Mode issue.
 - Added [TeeKay87's HEN Cheats Collection](https://github.com/TeeKay87/HEN-Cheats-Collection) as a third Cheats Repo Source option. Its PS4 and PS5 JSON, MC4, and SHN files install into etaHEN's existing cheats folders. Each source has separate update tracking, and a failed download can be retried.
 - Fixed the cheats cache rebuild after downloading a large collection: cache lookup now reads each index once, JSON parsing keeps its token pool off the utility thread stack, and downloads refresh the index before reporting success. The Cheats menu bounds its wait if the utility stops responding and shows a clear status when no cheat matches the installed patch. Cheat files still require an exact title and patch version match.
 - Added [spfi970's PS5 MC4 trainers](https://github.com/spfi970/PS5_etaHEN_Cheat_Repository), [Shambhala222's PS5 MC4 trainers](https://github.com/Shambhala222/PS5_Cheats), and [Kylin Core's PS4/PS5 catalog](https://github.com/kylin-core/kylin-core-cheats) to the Cheats Repo Source selector. spfi970's RAR archives are unpacked with a vendored PS5 libarchive reader; password-protected archives are reported and skipped. Kylin's preferred JSON files are flattened from its `titles/` tree. Source suffixes keep these files alongside cheats from other repositories, and each source has separate update tracking.
 - The Cheats source and download controls remain visible when a matching cheat is loaded. The game-version and cheat-list requests each wait at most 1.5 seconds for the utility daemon; long downloads and cache rebuilds run in the existing worker thread.
 - Cheat cache rebuilds keep one active resource per game ID, patch version, and format. When sources overlap, the file with the newest upstream commit wins; equal timestamps use a fixed source order. Source files remain on disk, while the active cache selects one. Each download verifies its per-file history manifest against the exact upstream revision before import. A daily workflow refreshes those manifests from the six original repositories.
-- GitHub Actions now verifies and reuses cached host tools, PS5 Payload SDK v0.43, and SQLite on subsequent builds. The published 2.5D artifact predates these development changes.
+- GitHub Actions verifies and reuses cached host tools, PS5 Payload SDK v0.43 and SQLite. See the [2.5E changelog](RELEASE_NOTES.md) for the release summary and test coverage.
 
 ## 2.5D changes
 
@@ -55,7 +55,7 @@ See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the complete change list against th
 
 The bootstrapper requires an exact firmware profile before kernel-facing startup. The checked-in profile set includes firmware through 13.60. The kstuff-ng source contains newer offset tables, but those tables do not extend etaHEN-NG userland support. See [BUILDING-NG.md](BUILDING-NG.md) for the exact profile scope and startup checks.
 
-The project owner confirmed the current feature set on a PS5 running firmware 13.60, including startup autoload, the Toolbox, both FPS styles, background transparency, and the Settings row. GitHub Actions builds and packages the release; other firmware profiles have not received the same hardware check.
+The owner tested startup autoload, the Toolbox, both FPS styles, background transparency and the Settings row on earlier builds using firmware 13.60. Other firmware profiles have not received the same hardware checks.
 
 ## Quick start
 
@@ -75,7 +75,7 @@ The current development build uses PS5 Payload SDK v0.43 and [kstuff-ng v1.05 at
 
 If the game resumes but the Toolbox and FPS overlay disappear, open **★ Rest Mode Options** while the Toolbox is available. Try turning off **Stop etaHEN Utility when entering Rest Mode**. Older builds call this **Automatically kill the etaHEN services daemon when entering rest mode**. Both labels refer to `Util_rest_kill`.
 
-With this option off, the Utility received the standby notification. In one firmware 13.60 test, God of War resumed from USB storage before the Toolbox and FPS overlay returned. Give the UI time to finish starting after sign-in. A fresh boot also restored both features in an earlier test.
+With this option off, the Utility received the standby notification. In a short Rest Mode test with certain PS4 games on USB storage, gameplay resumed before the Toolbox and FPS overlay returned. Allow time for the UI to finish starting after sign-in. Overnight recovery remains unverified with this setting.
 
 ## Game overlay settings
 
