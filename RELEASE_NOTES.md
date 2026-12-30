@@ -1,3 +1,15 @@
+# etaHEN-NG 2.6a
+
+## Changes since 2.5E
+
+- Updated the embedded kstuff-ng to [EchoStretch v1.06](https://github.com/EchoStretch/kstuff-ng/releases/tag/v1.06) at pinned commit `d99b4af5520fcbd3d23ce7d0784dcdc5ded5f7a5`.
+- The build retains both upstream firmware variants. etaHEN detects firmware automatically and loads the 13.60-and-below or 14.xx ELF through the first-hop loader. No user input or external kstuff file is used. CI also keeps both ELFs as checksummed test artifacts.
+- Added exact etaHEN kernel offset profiles for 14.00, 14.10, 14.20, 14.22, 14.23, 14.40 and 14.42, based on the pinned PS5 Payload SDK source. Unsupported firmware still stops before kernel-facing startup.
+- Updated the PS5 Payload SDK to v0.50 with a pinned rebuilt CRT for 14.23–14.42, and the embedded PS5Debug-NG to 1.3.5. CI builds and checksums both kstuff variants and the final etaHEN ELF.
+- Updated the source version, Toolbox About labels, welcome toast and build metadata to 2.6a.
+
+The 14.xx etaHEN paths have not been tested on a console. SELF pager decryption remains unavailable on 14.xx because upstream reports that reading native game SELF code can crash the console. Optional ShellUI and Rest Mode behavior also needs hardware validation.
+
 # 2.5E (E stands for Etahen-NG!)
 
 ## Changes since [etaHEN-NG 2.5D](https://github.com/kadorna1/etaHEN-NG/releases/tag/v2.5D)

@@ -82,6 +82,17 @@ static constexpr uint32_t V1340 = 0x13400000;
 static constexpr uint32_t V1342 = 0x13420000;
 static constexpr uint32_t V1360 = 0x13600000;
 
+// 14.xx shares this kernel-data layout in ps5-payload-dev/sdk (master,
+// ca939c8d983adfce23df9d58d803695452424e3b). ps5debug-NG also uses
+// the shared QA/security-flags offset family through 14.42.
+static constexpr uint32_t V1400 = 0x14000000;
+static constexpr uint32_t V1410 = 0x14100000;
+static constexpr uint32_t V1420 = 0x14200000;
+static constexpr uint32_t V1422 = 0x14220000;
+static constexpr uint32_t V1423 = 0x14230000;
+static constexpr uint32_t V1440 = 0x14400000;
+static constexpr uint32_t V1442 = 0x14420000;
+
 
 
 
@@ -152,6 +163,10 @@ namespace offsets {
             case V1340: case V1342: case V1360:
                 allprocOffset = 0x28C9E80;
                 break;
+            case V1400: case V1410: case V1420: case V1422:
+            case V1423: case V1440: case V1442:
+                allprocOffset = 0x28D9EA0;
+                break;
             default:
                 printf("Unsupported firmware version: 0x%x\n", getSystemSwVersion() & VERSION_MASK);
                 allprocOffset = -1;
@@ -197,6 +212,9 @@ namespace offsets {
                 return 0x0D99064;
             case V1360:
                 return 0x0D9C064;
+            case V1400: case V1410: case V1420: case V1422:
+            case V1423: case V1440: case V1442:
+                return 0x0DA4064;
             default:
                 printf("Unsupported firmware version: 0x%x\n", getSystemSwVersion() & VERSION_MASK);
                 return -1;
@@ -235,6 +253,9 @@ namespace offsets {
                 return 0x0D99064 + 0x24;
             case V1360:
                 return 0x0D9C064 + 0x24;
+            case V1400: case V1410: case V1420: case V1422:
+            case V1423: case V1440: case V1442:
+                return 0x0DA4064 + 0x24;
             default:
                 printf("Unsupported firmware version: 0x%x\n", getSystemSwVersion() & VERSION_MASK);
                 return -1;
@@ -273,6 +294,9 @@ namespace offsets {
                 return 0x0D99064 + 0x8C;
             case V1360:
                 return 0x0D9C064 + 0x8C;
+            case V1400: case V1410: case V1420: case V1422:
+            case V1423: case V1440: case V1442:
+                return 0x0DA4064 + 0x8C;
             default:
                 printf("Unsupported firmware version: 0x%x\n", getSystemSwVersion() & VERSION_MASK);
                 return -1;
@@ -317,6 +341,9 @@ namespace offsets {
                 return 0x3137510;
             case V1360:
                 return 0x314B510;
+            case V1400: case V1410: case V1420: case V1422:
+            case V1423: case V1440: case V1442:
+                return 0x315B510;
             default:
                 printf("Unsupported firmware version: 0x%x\n", getSystemSwVersion() & VERSION_MASK);
                 return -1;

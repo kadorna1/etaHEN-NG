@@ -4,6 +4,9 @@
 
 # Build-time embedded payloads and local output.
 /Source Code/bootstrapper/assets/kstuff.elf
+/Source Code/bootstrapper/assets/kstuff-legacy.elf
+/Source Code/bootstrapper/assets/kstuff-14xx.elf
+/kstuff-ng/
 /Source Code/daemon/assets/*.elf
 /Source Code/util/assets/*.elf
 /Source Code/bin/

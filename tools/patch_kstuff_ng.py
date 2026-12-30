@@ -279,12 +279,12 @@ def patch_fpkg_ready_signal() -> None:
     )
     source = replace_once(
         source,
-        '                    complete_resume_gate_request(monitor, 0);\n'
+        '                    complete_resume_gate_request(monitor, monitor->no_retained_mounts);\n'
         '                }\n'
         '            }\n'
         '        }\n'
         '        usleep(POWER_POLL_INTERVAL_US);\n',
-        '                    complete_resume_gate_request(monitor, 0);\n'
+        '                    complete_resume_gate_request(monitor, monitor->no_retained_mounts);\n'
         '                    if(!etahen_initial_fpkg_reported)\n'
         '                    {\n'
         '                        etahen_initial_fpkg_reported = 1;\n'
