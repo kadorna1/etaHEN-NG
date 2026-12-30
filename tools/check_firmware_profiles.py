@@ -77,6 +77,13 @@ def main() -> None:
         "utoken_flags",
         "root_vnode",
     )
+    expected_14xx = {
+        "allproc": "allprocOffset = 0x28D9EA0;",
+        "security_flags": "return 0x0DA4064;",
+        "qa_flags": "return 0x0DA4064 + 0x24;",
+        "utoken_flags": "return 0x0DA4064 + 0x8C;",
+        "root_vnode": "return 0x315B510;",
+    }
     table_sets: dict[str, set[int]] = {}
     for name in table_names:
         body = braced_body(offsets, f"size_t {name}()", name)
@@ -87,6 +94,13 @@ def main() -> None:
         table_sets[name] = {constants[label] >> 16 for label in labels}
         if not table_sets[name]:
             fail(f"{name} has no firmware cases")
+        shared_14xx = re.search(
+            r"case V1400:.*?case V1442:\s*" + re.escape(expected_14xx[name]),
+            body,
+            re.DOTALL,
+        )
+        if not shared_14xx:
+            fail(f"{name} does not use the pinned SDK 14.xx offset family")
 
     reference = table_sets["allproc"]
     for name, profiles in table_sets.items():
@@ -119,6 +133,12 @@ def main() -> None:
         fail("kstuff dispatcher does not include the 13.60 table")
     if 0x1360 not in gate or 0x1360 not in kstuff_profiles:
         fail("13.60 is not present in both etaHEN and kstuff dispatchers")
+    for code in (0x1400, 0x1410, 0x1420, 0x1422, 0x1423, 0x1440, 0x1442):
+        table = kstuff_root / f"src/core/offsets/{code >> 8:02x}_{code & 0xff:02x}.h"
+        if code not in gate or code not in kstuff_profiles:
+            fail(f"14.xx firmware {code:04x} missing from etaHEN or kstuff")
+        if not table.is_file() or f'#include "offsets/{table.name}"' not in kstuff_offsets:
+            fail(f"kstuff offset table for {code:04x} is missing")
 
     eta_status = re.search(
         r'#define\s+ETAHEN_KSTUFF_STATUS_PATH\s+"([^"]+)"', bootstrap
@@ -144,7 +164,11 @@ def main() -> None:
         fail("kstuff does not report initial FPKG validation")
     if 'strcmp(state, "FPKG_READY") == 0' not in bootstrap:
         fail("etaHEN does not parse kstuff FPKG readiness")
-    send_kstuff = 'if (!send_embedded_elf_to_elfldr("kstuff-ng", kstuff_address, kstuff_size))'
+    if ('fw_code >= 0x1400' not in bootstrap or
+            'kstuff_14xx_start, kstuff_14xx_size' not in bootstrap or
+            'kstuff_legacy_start, kstuff_legacy_size' not in bootstrap):
+        fail("etaHEN does not select the matching embedded kstuff-ng build")
+    send_kstuff = 'if (!send_embedded_elf_to_elfldr("kstuff-ng", kstuff.address, kstuff.size))'
     send_util = 'if (!send_embedded_elf_to_elfldr("etaHEN utility", util_start, util_size))'
     wait_util = 'pid = wait_for_process("etaHEN Utility")'
     send_daemon = 'if (!send_embedded_elf_to_elfldr("etaHEN daemon", daemon_start, daemon_size))'

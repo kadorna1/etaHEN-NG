@@ -67,8 +67,10 @@ along with this program; see the file COPYING. If not, see
  pid_t elfldr_spawn(const char* cwd, int stdio, uint8_t* elf, const char* name);
  int sceKernelMprotect(void* addr, size_t len, int prot);
 
- extern uint8_t kstuff_start[];
- extern const unsigned int kstuff_size;
+ extern uint8_t kstuff_legacy_start[];
+ extern const unsigned int kstuff_legacy_size;
+ extern uint8_t kstuff_14xx_start[];
+ extern const unsigned int kstuff_14xx_size;
 
 
 int sceNotificationSend(int userId, bool isLogged, const char* payload);
@@ -402,7 +404,7 @@ static void cleanup(void);
     }
 }
 
-  bool is_elf_header(uint8_t* data)
+  bool is_elf_header(const uint8_t* data)
   {
       uint8_t header[] = { 0x7f, 'E', 'L', 'F' };
 
@@ -417,11 +419,24 @@ static void cleanup(void);
 #define MSG_NOSIGNAL 0x20000
 #endif
 
-static uint8_t* get_embedded_kstuff_address() {
-    if (kstuff_size < 4 || !is_elf_header(kstuff_start)) {
-        return nullptr;
+struct embedded_kstuff {
+    const uint8_t* address;
+    size_t size;
+    const char* variant;
+};
+
+static bool select_embedded_kstuff(uint32_t fw_code, embedded_kstuff* selected) {
+    if (!selected) {
+        return false;
     }
-    return kstuff_start;
+    // Upstream v1.06 uses different fixed-at-build-time kernel paths for
+    // firmware 14.xx and earlier firmware. Never try one image as a fallback.
+    if (fw_code >= 0x1400) {
+        *selected = {kstuff_14xx_start, kstuff_14xx_size, "14.xx"};
+    } else {
+        *selected = {kstuff_legacy_start, kstuff_legacy_size, "13.60-and-below"};
+    }
+    return selected->size >= 4 && is_elf_header(selected->address);
 }
 
 static bool kstuff_mprotect_available() {
@@ -1148,6 +1163,8 @@ static bool is_supported_etaHEN_firmware(uint32_t fw_code) {
         case 0x1100: case 0x1120: case 0x1160:
         case 0x1200: case 0x1202: case 0x1220: case 0x1240: case 0x1260: case 0x1270:
         case 0x1300: case 0x1320: case 0x1340: case 0x1342: case 0x1360:
+        case 0x1400: case 0x1410: case 0x1420: case 0x1422:
+        case 0x1423: case 0x1440: case 0x1442:
             return true;
         default:
             return false;
@@ -1320,8 +1337,8 @@ int main(void) {
           klog_printf("Cannot clear stale kstuff status: %d\\n", errno);
           return -1;
       }
-      uint8_t* kstuff_address = get_embedded_kstuff_address();
-      if (!kstuff_address) {
+      embedded_kstuff kstuff = {};
+      if (!select_embedded_kstuff(fw_code, &kstuff)) {
           notify("The embedded kstuff-ng ELF is missing or invalid.");
           klog_puts("Embedded kstuff-ng failed ELF validation; startup stopped.");
           return -1;
@@ -1333,8 +1350,8 @@ int main(void) {
           return -1;
       }
 
-      notify("Starting bundled kstuff-ng for firmware 0x%04X...", fw_code);
-      if (!send_embedded_elf_to_elfldr("kstuff-ng", kstuff_address, kstuff_size)) {
+      notify("Starting bundled kstuff-ng %s for firmware 0x%04X...", kstuff.variant, fw_code);
+      if (!send_embedded_elf_to_elfldr("kstuff-ng", kstuff.address, kstuff.size)) {
           notify("Unable to send bundled kstuff-ng to elfldr on port 9021.");
           klog_printf("Sending embedded kstuff-ng through elfldr:9021 failed (errno=%d)\\n", errno);
           return -1;

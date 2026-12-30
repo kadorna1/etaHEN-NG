@@ -1,4 +1,4 @@
-# etaHEN-NG 2.5E (E stands for Etahen-NG!)
+# etaHEN-NG 2.6a
 
 [If you like my work PLEASE donate!](https://paypal.me/imsobrokeitsnotevenf)
 
@@ -6,7 +6,13 @@
 
 etaHEN-NG is a community fork of the [etaHEN/etaHEN](https://github.com/etaHEN/etaHEN) all-in-one homebrew enabler for jailbroken PlayStation 5 consoles. This repository is owned by `kadorna1`; GitHub records `etaHEN/etaHEN` as its parent project. It keeps etaHEN features and credits while maintaining a firmware-aware ShellUI port and integrating upstream kstuff-ng.
 
-**2.5E is awaiting console testing.** [2.5D](https://github.com/kadorna1/etaHEN-NG/releases/tag/v2.5D) remains the latest published stable release.
+**2.6a requires console testing.** [2.5D](https://github.com/kadorna1/etaHEN-NG/releases/tag/v2.5D) remains the last release validated by the project owner on firmware 13.60.
+
+## 2.6a changes
+
+- CI builds both [EchoStretch kstuff-ng v1.06](https://github.com/EchoStretch/kstuff-ng/releases/tag/v1.06) variants from one pinned source revision. The bootstrapper detects the console firmware and loads the matching embedded ELF automatically; no user setting or external kstuff file is needed.
+- Added exact etaHEN kernel profiles for 14.00, 14.10, 14.20, 14.22, 14.23, 14.40 and 14.42 using the [PS5 Payload SDK offset table](https://github.com/ps5-payload-dev/sdk/blob/ca939c8d983adfce23df9d58d803695452424e3b/crt/kernel.c). The build uses SDK v0.50 with that revision's CRT and embeds PS5Debug-NG 1.3.5.
+- The 14.xx etaHEN paths need console testing. Firmware 14.01 and 14.02 have no exact profile in this build. SELF pager decryption still returns unsupported on 14.xx because upstream reports that reading native game SELF code can crash the console.
 
 ## 2.5E changes since 2.5D
 
@@ -15,13 +21,13 @@ etaHEN-NG is a community fork of the [etaHEN/etaHEN](https://github.com/etaHEN/e
 - The Cheats menu has a separate XML Patch Source selector with five collections: [Itemzflow's PS-Game-Patch source](https://github.com/illusionyy/PS-Game-Patch), [CheatRunner Patches](https://github.com/Vivian1987/CheatRunner_Patches), [GoldHEN Patch Repository](https://github.com/Encapsulate/GoldHEN_Patch_Repository), [SharpEmu PS5 patches](https://github.com/sharpemu/ps5patches), and [SharpEmu PS4 patches](https://github.com/sharpemu/ps4patches). Each source is pinned to the upstream commit when downloaded, stored separately under `/data/etaHEN/patches/sources`, and replaced only after its archive has been extracted.
 - XML discovery indexes each file's internal title IDs at utility startup and after a download, including files named after a game rather than its title ID. Newly downloaded patches appear when the Cheats menu is reopened; an active patch keeps its captured restore bytes until it is disabled.
 - Fixed a freeze when enabling cheats in certain PS5 games. On firmware 13.60, the owner confirmed that the game remained responsive when toggling the tested cheats. Activation checks the original data and rolls back failed changes.
-- The development build embeds EchoStretch's kstuff-ng v1.05 from [kadorna1/kstuff-ng](https://github.com/kadorna1/kstuff-ng). On firmware 13.60 the Toolbox started after core readiness and payload autoload waited for FPKG validation. See the [v1.05 port and test notes](KSTUFF-NG-1.05-PORT.md) for the Rest Mode issue.
+- The 2.5E build embedded EchoStretch's kstuff-ng v1.05 from [kadorna1/kstuff-ng](https://github.com/kadorna1/kstuff-ng). On firmware 13.60 the Toolbox started after core readiness and payload autoload waited for FPKG validation. See the [v1.05 port and test notes](KSTUFF-NG-1.05-PORT.md) for the Rest Mode issue.
 - Added [TeeKay87's HEN Cheats Collection](https://github.com/TeeKay87/HEN-Cheats-Collection) as a third Cheats Repo Source option. Its PS4 and PS5 JSON, MC4, and SHN files install into etaHEN's existing cheats folders. Each source has separate update tracking, and a failed download can be retried.
 - Fixed the cheats cache rebuild after downloading a large collection: cache lookup now reads each index once, JSON parsing keeps its token pool off the utility thread stack, and downloads refresh the index before reporting success. The Cheats menu bounds its wait if the utility stops responding and shows a clear status when no cheat matches the installed patch. Cheat files still require an exact title and patch version match.
 - Added [spfi970's PS5 MC4 trainers](https://github.com/spfi970/PS5_etaHEN_Cheat_Repository), [Shambhala222's PS5 MC4 trainers](https://github.com/Shambhala222/PS5_Cheats), and [Kylin Core's PS4/PS5 catalog](https://github.com/kylin-core/kylin-core-cheats) to the Cheats Repo Source selector. spfi970's RAR archives are unpacked with a vendored PS5 libarchive reader; password-protected archives are reported and skipped. Kylin's preferred JSON files are flattened from its `titles/` tree. Source suffixes keep these files alongside cheats from other repositories, and each source has separate update tracking.
 - The Cheats source and download controls remain visible when a matching cheat is loaded. The game-version and cheat-list requests each wait at most 1.5 seconds for the utility daemon; long downloads and cache rebuilds run in the existing worker thread.
 - Cheat cache rebuilds keep one active resource per game ID, patch version, and format. When sources overlap, the file with the newest upstream commit wins; equal timestamps use a fixed source order. Source files remain on disk, while the active cache selects one. Each download verifies its per-file history manifest against the exact upstream revision before import. A daily workflow refreshes those manifests from the six original repositories.
-- GitHub Actions verifies and reuses cached host tools, PS5 Payload SDK v0.43 and SQLite. See the [2.5E changelog](RELEASE_NOTES.md) for the release summary and test coverage.
+- The 2.5E GitHub Actions build verified and reused cached host tools, PS5 Payload SDK v0.43 and SQLite. See the [2.5E changelog](RELEASE_NOTES.md) for that release's summary and test coverage.
 
 ## 2.5D changes
 
@@ -45,22 +51,22 @@ See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the complete change list against th
 ## Features
 
 - `★ etaHEN-NG Toolbox` in Settings, with a Home screen shortcut on supported firmware.
-- Embedded kstuff-ng v1.05 startup through the first-hop ELF loader, with readiness and firmware checks in development builds. The stable 2.5D release embeds v1.04.
-- Firmware-profiled ShellUI paths and compatibility checks; the current source-backed etaHEN userland profile set ends at firmware 13.60.
+- Embedded kstuff-ng v1.06 startup through the first-hop ELF loader, with readiness and firmware checks in development builds. The stable 2.5D release embeds v1.04.
+- Exact firmware-profiled kernel offsets through 14.42; the current 14.xx development paths still need console testing and some optional ShellUI and SELF decryption features are unavailable there.
 - Game Overlay Menu with Off, etaHEN, and OnionHEN FPS styles; five placement choices including Top Center.
 - CPU and GPU usage, independently selectable CPU and GPU temperatures, optional fan duty, RAM, IP, and FPS readings.
 - etaHEN plugins and payloads, Game Dumper integration, FTP and Klog services, cheats, game options, Rest Mode controls, and the other inherited etaHEN Toolbox features.
 
 ## Compatibility
 
-The bootstrapper requires an exact firmware profile before kernel-facing startup. The checked-in profile set includes firmware through 13.60. The kstuff-ng source contains newer offset tables, but those tables do not extend etaHEN-NG userland support. See [BUILDING-NG.md](BUILDING-NG.md) for the exact profile scope and startup checks.
+The bootstrapper requires an exact firmware profile before kernel-facing startup. The checked-in profile set includes 14.00, 14.10, 14.20, 14.22, 14.23, 14.40 and 14.42 in addition to the earlier profiles through 13.60. Firmware 14.01 and 14.02 are not included. The 14.xx etaHEN paths need console validation. See [BUILDING-NG.md](BUILDING-NG.md) for the exact profile scope and startup checks.
 
 The owner tested startup autoload, the Toolbox, both FPS styles, background transparency and the Settings row on earlier builds using firmware 13.60. Other firmware profiles have not received the same hardware checks.
 
 ## Quick start
 
 1. Jailbreak the console and start a compatible first-hop `elfldr` listening on port `9021`.
-2. Send `etaHEN-NG.elf` from the 2.5D release once after boot.
+2. Send `etaHEN-NG.elf` from the 2.6a release once after boot.
 3. Let etaHEN-NG load its bundled kstuff-ng and services, then open `Settings > ★ etaHEN-NG Toolbox`.
 
 Do not preload another kstuff payload. etaHEN-NG checks for an already-active kstuff instance and stops startup if it detects a conflict.
@@ -69,7 +75,7 @@ Do not preload another kstuff payload. etaHEN-NG checks for an already-active ks
 
 Read [BUILDING-NG.md](BUILDING-NG.md) for the pinned toolchain, source revisions, firmware checks, and startup flow. The GitHub Actions workflow builds the ELF and bootstrapper, verifies checksums, and publishes a stable release when a `v*` tag is pushed.
 
-The current development build uses PS5 Payload SDK v0.43 and [kstuff-ng v1.05 at commit `544e136`](https://github.com/kadorna1/kstuff-ng/commit/544e13614e605324f4614257b9e5a9959c9f79f1). The build downloads and checksum-verifies PS5Debug-NG and ps5-app-dumper payloads before embedding them.
+The current development build uses PS5 Payload SDK v0.50 with a pinned 14.xx CRT and [kstuff-ng v1.06 at commit `d99b4af`](https://github.com/EchoStretch/kstuff-ng/commit/d99b4af5520fcbd3d23ce7d0784dcdc5ded5f7a5). The build downloads and checksum-verifies PS5Debug-NG and ps5-app-dumper payloads before embedding them.
 
 ## Rest Mode on firmware 13.60
 

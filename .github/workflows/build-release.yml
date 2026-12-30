@@ -12,10 +12,11 @@ permissions:
   contents: read
 
 env:
-  ETAHEN_NG_VERSION: 2.5E
-  KSTUFF_NG_REPOSITORY: kadorna1/kstuff-ng
-  KSTUFF_NG_REVISION: 544e13614e605324f4614257b9e5a9959c9f79f1
-  SDK_SHA256: a9cc9929f21b2b2c5d5b309f3bab4997067c45281c0622cf4838b1aecba66fcb
+  ETAHEN_NG_VERSION: 2.6a
+  KSTUFF_NG_REPOSITORY: EchoStretch/kstuff-ng
+  KSTUFF_NG_REVISION: d99b4af5520fcbd3d23ce7d0784dcdc5ded5f7a5
+  SDK_CRT_REVISION: ca939c8d983adfce23df9d58d803695452424e3b
+  SDK_SHA256: 2993a69e52fea04a32bf1753318fc60b3f918ab635bdf946870e7d1849557bb2
   SQLITE_SHA256: 77823cb110929c2bcb0f5d48e4833b5c59a8a6e40cdea3936b99e199dbbe5784
 
 jobs:
@@ -29,7 +30,7 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
-      - name: Check out kstuff-ng v1.05 from the project fork
+      - name: Check out upstream kstuff-ng v1.06
         uses: actions/checkout@v4
         with:
           repository: ${{ env.KSTUFF_NG_REPOSITORY }}
@@ -49,7 +50,7 @@ jobs:
           else
             sudo apt-get update -qq
           fi
-          for tool in gcc g++ make ar ld clang-18 ld.lld-18 python3 xz unzip curl; do
+          for tool in gcc g++ make ar ld clang-18 ld.lld-18 llvm-config-18 llvm-ar-18 python3 xz unzip curl; do
             command -v "$tool" >/dev/null
           done
           {
@@ -105,7 +106,7 @@ jobs:
           path: |
             ${{ runner.temp }}/ps5-payload-sdk
             ${{ runner.temp }}/ps5-deps-cache
-          key: ps5-deps-${{ runner.os }}-${{ runner.arch }}-sdk-v0.43-${{ env.SDK_SHA256 }}-sqlite-3460100-${{ env.SQLITE_SHA256 }}-v1
+          key: ps5-deps-${{ runner.os }}-${{ runner.arch }}-sdk-v0.50-${{ env.SDK_SHA256 }}-crt-${{ env.SDK_CRT_REVISION }}-sqlite-3460100-${{ env.SQLITE_SHA256 }}-v1
 
       - name: Verify pinned SDK and SQLite cache
         id: verify_sdk_cache
@@ -118,6 +119,7 @@ jobs:
              printf '%s  %s\n' "$SQLITE_SHA256" "$deps/sqlite.zip" | sha256sum --check --status && \
              test -x "$sdk/bin/prospero-clang" && \
              test -f "$sdk/toolchain/prospero.mk" && \
+             test -s "$sdk/target/lib/crt1.o" && \
              (cd "$sdk" && sha256sum --check --status "$deps/manifest.sha256"); then
             echo 'valid=true' >> "$GITHUB_OUTPUT"
             echo 'Pinned SDK and SQLite cache verified.'
@@ -127,10 +129,10 @@ jobs:
             echo 'Cache absent or stale; rebuilding pinned dependencies.'
           fi
 
-      - name: Install pinned PS5 Payload SDK v0.43
+      - name: Install pinned PS5 Payload SDK v0.50
         if: steps.verify_sdk_cache.outputs.valid != 'true'
         env:
-          SDK_URL: https://github.com/ps5-payload-dev/sdk/releases/download/v0.43/ps5-payload-sdk.zip?cachebust=${{ github.run_id }}
+          SDK_URL: https://github.com/ps5-payload-dev/sdk/releases/download/v0.50/ps5-payload-sdk.zip?cachebust=${{ github.run_id }}
         run: |
           mkdir -p "$RUNNER_TEMP/ps5-deps-cache"
           curl --fail --location --retry 3 "$SDK_URL" -o "$RUNNER_TEMP/ps5-deps-cache/sdk.zip"
@@ -138,6 +140,23 @@ jobs:
           unzip -q "$RUNNER_TEMP/ps5-deps-cache/sdk.zip" -d "$RUNNER_TEMP"
           test -f "$PS5_PAYLOAD_SDK/toolchain/prospero.mk"
           test -x "$PS5_PAYLOAD_SDK/bin/prospero-clang"
+
+      - name: Check out SDK source with 14.xx CRT profiles
+        if: steps.verify_sdk_cache.outputs.valid != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: ps5-payload-dev/sdk
+          ref: ${{ env.SDK_CRT_REVISION }}
+          path: sdk-source
+          persist-credentials: false
+
+      - name: Install pinned 14.xx SDK CRT
+        if: steps.verify_sdk_cache.outputs.valid != 'true'
+        run: |
+          test "$(git -C sdk-source rev-parse HEAD)" = "$SDK_CRT_REVISION"
+          make -C sdk-source/crt -j"$(nproc)" install \
+            DESTDIR="$PS5_PAYLOAD_SDK" LLVM_CONFIG=llvm-config-18
+          test -s "$PS5_PAYLOAD_SDK/target/lib/crt1.o"
 
       - name: Build SQLite for kstuff-ng
         if: steps.verify_sdk_cache.outputs.valid != 'true'
@@ -155,7 +174,7 @@ jobs:
           "$PS5_PAYLOAD_SDK/bin/prospero-ar" rcs \
             "$PS5_PAYLOAD_SDK/target/user/homebrew/lib/libsqlite3.a" "$RUNNER_TEMP/sqlite3.o"
           cp "$sqlite_src/sqlite3.h" "$PS5_PAYLOAD_SDK/target/include/sqlite3.h"
-          (cd "$PS5_PAYLOAD_SDK" && sha256sum bin/prospero-clang toolchain/prospero.mk target/user/homebrew/lib/libsqlite3.a target/include/sqlite3.h > "$RUNNER_TEMP/ps5-deps-cache/manifest.sha256")
+          (cd "$PS5_PAYLOAD_SDK" && sha256sum bin/prospero-clang toolchain/prospero.mk target/lib/crt1.o target/user/homebrew/lib/libsqlite3.a target/include/sqlite3.h > "$RUNNER_TEMP/ps5-deps-cache/manifest.sha256")
 
       - name: Build guarded service-ID repair test utility
         if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
@@ -185,22 +204,31 @@ jobs:
       - name: Verify firmware offset and readiness consistency
         run: python3 tools/check_firmware_profiles.py
 
-      - name: Build bundled kstuff-ng
+      - name: Build both bundled kstuff-ng variants
         run: |
-          make -C kstuff-ng -j"$(nproc)" PS5_PAYLOAD_SDK="$PS5_PAYLOAD_SDK"
+          mkdir -p "Source Code/bootstrapper/assets"
+          make -C kstuff-ng -j"$(nproc)" PS5_PAYLOAD_SDK="$PS5_PAYLOAD_SDK" KSTUFF_KELF_NO_TF=0
           test -s kstuff-ng/kstuff.elf
           readelf -h kstuff-ng/kstuff.elf | grep -q 'ELF64'
-          mkdir -p "Source Code/bootstrapper/assets"
-          cp kstuff-ng/kstuff.elf "Source Code/bootstrapper/assets/kstuff.elf"
+          cp kstuff-ng/kstuff.elf "Source Code/bootstrapper/assets/kstuff-legacy.elf"
+          make -C kstuff-ng clean PS5_PAYLOAD_SDK="$PS5_PAYLOAD_SDK"
+          make -C kstuff-ng -j"$(nproc)" PS5_PAYLOAD_SDK="$PS5_PAYLOAD_SDK" KSTUFF_KELF_NO_TF=1
+          test -s kstuff-ng/kstuff.elf
+          readelf -h kstuff-ng/kstuff.elf | grep -q 'ELF64'
+          cp kstuff-ng/kstuff.elf "Source Code/bootstrapper/assets/kstuff-14xx.elf"
+          test -s "Source Code/bootstrapper/assets/kstuff-legacy.elf"
+          test -s "Source Code/bootstrapper/assets/kstuff-14xx.elf"
+          ! cmp -s "Source Code/bootstrapper/assets/kstuff-legacy.elf" "Source Code/bootstrapper/assets/kstuff-14xx.elf"
+          sha256sum "Source Code/bootstrapper/assets/kstuff-legacy.elf" "Source Code/bootstrapper/assets/kstuff-14xx.elf"
 
       - name: Download pinned etaHEN embedded payloads
         run: |
           mkdir -p "Source Code/daemon/assets"
           curl --fail --location --retry 3 \
-            "https://github.com/Pharaoh2k/ps5debug-NG/releases/download/1.3.3/ps5debug-NG_v1.3.3.elf?cachebust=${GITHUB_RUN_ID}" \
+            "https://github.com/Pharaoh2k/ps5debug-NG/releases/download/1.3.5/ps5debug-NG_v1.3.5.elf?cachebust=${GITHUB_RUN_ID}" \
             -o "Source Code/daemon/assets/ps5debug.elf"
           printf '%s  %s\n' \
-            f1e78d611ac432a495815a7ef7cd88f5dd9bcb60e229974acbf1d6eb4531fb4c \
+            a71392faca9a02439973f82daac72180f22a1bae1054b6f3d8dae81af22bddf1 \
             "Source Code/daemon/assets/ps5debug.elf" | sha256sum --check
           curl --fail --location --retry 3 \
             "https://github.com/EchoStretch/ps5-app-dumper/releases/download/v2.10/ps5-app-dumper_v2.10.elf?cachebust=${GITHUB_RUN_ID}" \
@@ -268,6 +296,8 @@ jobs:
           mkdir -p dist
           cp "Source Code/bin/etaHEN.elf" dist/etaHEN-NG.elf
           cp "Source Code/bin/bootstrapper.elf.lzma" dist/etaHEN-NG-bootstrapper.elf.lzma
+          cp "Source Code/bootstrapper/assets/kstuff-legacy.elf" dist/kstuff-legacy.elf
+          cp "Source Code/bootstrapper/assets/kstuff-14xx.elf" dist/kstuff-14xx.elf
           readelf -h dist/etaHEN-NG.elf | grep -q 'ELF64'
           readelf -h dist/etaHEN-NG.elf | grep -q 'Advanced Micro Devices X86-64'
           cp README.md THIRD_PARTY_NOTICES.md RELEASE_NOTES.md BUILDING-NG.md dist/
@@ -275,17 +305,18 @@ jobs:
           etaHEN-NG $ETAHEN_NG_VERSION
           Build ref: $GITHUB_REF_NAME
           etaHEN-NG source commit: $GITHUB_SHA
-          kstuff-ng source: $KSTUFF_NG_REPOSITORY@$KSTUFF_NG_REVISION (EchoStretch v1.05 with etaHEN readiness and firmware security-flag patches)
-          PS5 Payload SDK: v0.43
+          kstuff-ng source: $KSTUFF_NG_REPOSITORY@$KSTUFF_NG_REVISION (EchoStretch v1.06 with etaHEN readiness and firmware security-flag patches)
+          kstuff variants: KSTUFF_KELF_NO_TF=0 for 13.60 and below; KSTUFF_KELF_NO_TF=1 for 14.xx; selected from detected firmware
+          PS5 Payload SDK: v0.50 with CRT from ps5-payload-dev/sdk@$SDK_CRT_REVISION
           Primary payload: etaHEN.elf (unpacker entrypoint embedding the compressed bootstrapper)
           Startup: exact firmware gate; embedded kstuff-ng and etaHEN services sent through first-hop elfldr:9021; live-PID READY plus mprotect capability check
           Internal component: etaHEN-NG-bootstrapper.elf.lzma
-          Build target: PS5 13.60 SDK headers; runtime offsets are firmware-selected
-          kstuff FPKG policy: standard upstream default, 14.x optional profiles disabled
+          Build target: PS5 13.60 SDK headers; exact runtime offsets include 14.00 through 14.42 profiles
+          kstuff FPKG policy: upstream v1.06 default for each firmware variant
           Build validation: GitHub Actions
           Hardware validation: this build requires console testing; the project owner confirmed the earlier 2.5D feature set on PS5 13.60
           EOF
-          (cd dist && sha256sum etaHEN-NG.elf etaHEN-NG-bootstrapper.elf.lzma README.md THIRD_PARTY_NOTICES.md RELEASE_NOTES.md BUILDING-NG.md BUILD-INFO.txt > SHA256SUMS)
+          (cd dist && sha256sum etaHEN-NG.elf etaHEN-NG-bootstrapper.elf.lzma kstuff-legacy.elf kstuff-14xx.elf README.md THIRD_PARTY_NOTICES.md RELEASE_NOTES.md BUILDING-NG.md BUILD-INFO.txt > SHA256SUMS)
 
       - name: Save release artifacts
         uses: actions/upload-artifact@v4
@@ -294,6 +325,8 @@ jobs:
           path: |
             dist/etaHEN-NG.elf
             dist/etaHEN-NG-bootstrapper.elf.lzma
+            dist/kstuff-legacy.elf
+            dist/kstuff-14xx.elf
             dist/SHA256SUMS
             dist/BUILD-INFO.txt
             dist/README.md
@@ -325,14 +358,19 @@ jobs:
       - name: Verify release artifacts
         run: cd dist && sha256sum --check SHA256SUMS
 
-      - name: Create stable GitHub release
+      - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="$GITHUB_REF_NAME"
           VERSION="${TAG#v}"
-          gh release create "$TAG" dist/etaHEN-NG.elf dist/etaHEN-NG-bootstrapper.elf.lzma dist/SHA256SUMS dist/BUILD-INFO.txt dist/README.md dist/THIRD_PARTY_NOTICES.md dist/RELEASE_NOTES.md dist/BUILDING-NG.md \
+          if [[ "$VERSION" == *a ]]; then
+            release_flags=(--prerelease)
+          else
+            release_flags=(--latest)
+          fi
+          gh release create "$TAG" dist/etaHEN-NG.elf dist/etaHEN-NG-bootstrapper.elf.lzma dist/kstuff-legacy.elf dist/kstuff-14xx.elf dist/SHA256SUMS dist/BUILD-INFO.txt dist/README.md dist/THIRD_PARTY_NOTICES.md dist/RELEASE_NOTES.md dist/BUILDING-NG.md \
             --target "$GITHUB_SHA" \
             --title "etaHEN-NG $VERSION" \
             --notes-file dist/RELEASE_NOTES.md \
-            --latest
+            "${release_flags[@]}"
