@@ -1,6 +1,6 @@
 # source=1
 # repository=GoldHEN/GoldHEN_Cheat_Repository
-# commit=6005b77d4b064bce14f6599cdaacbaeb38c6bc36
+# commit=08782f602cb1f8e9b18e50e3d9ab835ab555daeb
 json/CUSA00002_01.00_goldhen.json	1771128114
 json/CUSA00004_01.07_2_goldhen.json	1771128091
 json/CUSA00004_01.07_goldhen.json	1771128114
@@ -501,6 +501,7 @@ json/CUSA05725_01.00_goldhen.json	1669947649
 json/CUSA05725_01.30_goldhen.json	1673283559
 json/CUSA05725_04.00_2_goldhen.json	1771128114
 json/CUSA05725_04.00_goldhen.json	1706924512
+json/CUSA05725_04.06_goldhen.json	1798632441
 json/CUSA05749_01.07_goldhen.json	1669947649
 json/CUSA05786_01.04_goldhen.json	1781387406
 json/CUSA05786_01.04_kingdom1.elf_2_goldhen.json	1679938616
